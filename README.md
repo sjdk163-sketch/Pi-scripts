@@ -69,3 +69,10 @@ curl -X POST http://192.168.1.151:5050/api/raw/SLI01
 De volledige ISCP-commandolijst (o.a. voor surround-modes, Audyssey
 opties, per-zone commando's) is terug te vinden in de publiek
 gedocumenteerde Onkyo/Integra ISCP-specificatie.
+
+## elders/
+Kopieën van eigen scripts die op een andere plek op de Pi draaien
+(`/usr/local/bin`, `/home/pi/...`, systemd-units). Het pad onder `elders/` is
+het echte pad. Bijwerken: `./verzamel.sh` en dan committen.
+Bewust niet opgenomen omdat er een token in staat: `duckdns/duck.sh` en
+`domoticz/scripts/python/IP.py`.

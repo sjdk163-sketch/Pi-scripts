@@ -1,0 +1,14 @@
+[Unit]
+Description=eWeLink TH-stekkers (kassen) lokaal meelezen naar Domoticz
+After=network-online.target domoticz.service
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/ewelink
+ExecStart=/usr/bin/python3 -u /home/pi/ewelink/ewelink_lezer.py
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

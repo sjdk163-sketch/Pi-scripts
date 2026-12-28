@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denon AVC-A10H Control</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 24px; max-width: 640px; }
+  h1 { font-size: 1.3rem; margin-bottom: 16px; }
+  /* Nagebootst front-display: bron + volume, regel 2 de surround-modus en het signaal. */
+  .vfd {
+    background: #050806; border: 3px solid #1a1a1a; border-radius: 6px;
+    padding: 14px 18px; margin-bottom: 18px; font-family: 'Courier New', monospace;
+    box-shadow: inset 0 0 12px rgba(0,0,0,0.6);
+  }
+  .vfd-line {
+    color: #e8f4ff; text-shadow: 0 0 6px rgba(200,230,255,0.55), 0 0 2px rgba(220,240,255,0.9);
+    font-size: 1.15rem; letter-spacing: 0.04em; white-space: pre;
+    display: flex; justify-content: space-between; gap: 12px; overflow: hidden;
+  }
+  .vfd-line.dim { color: #7fa6c4; text-shadow: 0 0 4px rgba(127,166,196,0.5); font-size: 0.85rem; margin-top: 6px; }
+  .statusgrid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px;
+    background: #1a1a1a; border: 1px solid #333; border-radius: 10px; padding: 14px; margin-bottom: 24px;
+  }
+  .stat-label { font-size: 0.72rem; color: #888; text-transform: uppercase; letter-spacing: 0.03em; }
+  .stat-value { font-size: 1.05rem; color: #eee; font-variant-numeric: tabular-nums; }
+  .stat-value.on { color: #2a6; }
+  .stat-value.off { color: #888; }
+  .group { margin-bottom: 22px; }
+  .group h2 { font-size: 0.95rem; color: #aaa; margin-bottom: 8px; font-weight: normal; }
+  .sub { margin: 10px 0 6px; color: #888; font-size: 0.82rem; }
+  button {
+    background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
+    padding: 10px 14px; margin: 3px 5px 3px 0; font-size: 0.9rem; cursor: pointer;
+  }
+  button:hover { background: #333; }
+  button.btn-on { background: rgba(34,170,102,0.18); border-color: #2a6; color: #7fe6b8; font-weight: 600; }
+  button.btn-off { background: rgba(255,90,90,0.16); border-color: #a33; color: #ff9a9a; font-weight: 600; }
+  button.btn-selected { background: rgba(70,140,255,0.18); border-color: #4a90e2; color: #a7cbf5; font-weight: 600; }
+  select {
+    background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
+    padding: 9px 10px; font-size: 0.9rem; margin: 3px 5px 3px 0;
+  }
+  input[type="range"] { width: 220px; max-width: 55vw; vertical-align: middle; }
+  .rangewrap { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+  .rangewrap span { font-variant-numeric: tabular-nums; min-width: 2.5em; display: inline-block; }
+  .raw { margin-top: 28px; padding-top: 16px; border-top: 1px solid #333; }
+  .raw input[type="text"] {
+    background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
+    padding: 9px 10px; font-size: 0.9rem; width: 180px;
+  }
+  #err { color: #ff9a9a; font-size: 0.85rem; margin-bottom: 10px; display: none; }
+  #log { font-size: 0.78rem; color: #666; margin-top: 20px; white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
+</style>
+</head>
+<body>
+  <h1>🎛 Denon AVC-A10H</h1>
+
+  <div class="vfd" id="vfdPanel">
+    <div class="vfd-line"><span id="vfdLine1Left">–</span><span id="vfdLine1Right"></span></div>
+    <div class="vfd-line dim"><span id="vfdLine2">–</span><span id="vfdLine2Right"></span></div>
+  </div>
+
+  <div id="err"></div>
+  <div class="statusgrid" id="statusgrid">Status laden...</div>
+
+  <div class="group">
+    <h2>Power &amp; Mute</h2>
+    <button data-group="power" data-value="Aan" onclick="cmd('PWON')">Aan</button>
+    <button data-group="power" data-value="Uit" onclick="cmd('PWSTANDBY')">Standby</button>
+    <button data-group="mute" data-value="Aan" onclick="cmd(S.mute === 'Aan' ? 'MUOFF' : 'MUON')">Mute aan/uit</button>
+  </div>
+
+  <div class="group">
+    <h2>Volume</h2>
+    <div class="rangewrap">
+      <input type="range" id="volSlider" min="0" max="70" step="0.5" value="0"
+             oninput="volLabel('volVal', this.value)" onchange="cmd('MV' + volCode(this.value))">
+      <span id="volVal">-</span>
+    </div>
+    <button onclick="cmd('MVDOWN')">Vol -</button>
+    <button onclick="cmd('MVUP')">Vol +</button>
+  </div>
+
+  <div class="group">
+    <h2>Bron</h2>
+    <select id="inputSelect" onchange="cmd('SI' + this.value)">
+      {% for code, label in inputs.items() %}
+      <option value="{{ code }}">{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="group">
+    <h2>Surround</h2>
+    {% for m in ["MOVIE", "MUSIC", "GAME", "DIRECT", "PURE DIRECT", "STEREO"] %}
+    <button data-group="surround" data-value="{{ m }}" onclick="cmd('MS{{ m }}')">{{ m|title }}</button>
+    {% endfor %}
+    <div class="sub">Andere modus</div>
+    <select id="msSelect" onchange="if (this.value) cmd('MS' + this.value)">
+      <option value="">– kies –</option>
+      {% for m in surround_modes %}
+      <option value="{{ m }}">{{ m }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="group">
+    <h2>Audyssey</h2>
+    <div class="sub">MultEQ XT32 (kamercorrectie)</div>
+    <button data-group="multeq" data-value="Reference" onclick="cmd('PSMULTEQ:AUDYSSEY')">Reference</button>
+    <button data-group="multeq" data-value="L/R Bypass" onclick="cmd('PSMULTEQ:BYP.LR')">L/R Bypass</button>
+    <button data-group="multeq" data-value="Flat" onclick="cmd('PSMULTEQ:FLAT')">Flat</button>
+    <button data-group="multeq" data-value="Uit" onclick="cmd('PSMULTEQ:OFF')">Uit</button>
+    <div class="sub">Dynamic EQ</div>
+    <button data-group="dynamic_eq" data-value="Aan" onclick="cmd('PSDYNEQ ON')">Aan</button>
+    <button data-group="dynamic_eq" data-value="Uit" onclick="cmd('PSDYNEQ OFF')">Uit</button>
+    <div class="sub" title="Hoeveel Dynamic EQ corrigeert t.o.v. filmreferentie; hoger = meer bas/surround bij zacht volume.">Reference Level Offset ⓘ</div>
+    {% for v in ["0", "5", "10", "15"] %}
+    <button data-group="ref_level" data-value="{{ v }}" onclick="cmd('PSREFLEV {{ v }}')">{{ v }} dB</button>
+    {% endfor %}
+    <div class="sub">Dynamic Volume</div>
+    <button data-group="dynamic_vol" data-value="Uit" onclick="cmd('PSDYNVOL OFF')">Uit</button>
+    <button data-group="dynamic_vol" data-value="Licht" onclick="cmd('PSDYNVOL LIT')">Licht</button>
+    <button data-group="dynamic_vol" data-value="Gemiddeld" onclick="cmd('PSDYNVOL MED')">Gemiddeld</button>
+    <button data-group="dynamic_vol" data-value="Zwaar" onclick="cmd('PSDYNVOL HEV')">Zwaar</button>
+  </div>
+
+  <div class="group">
+    <h2>Geluid</h2>
+    <div class="sub" title="Maakt dialogen beter verstaanbaar door het middengebied van het centerkanaal te versterken.">Dialog Enhancer ⓘ</div>
+    <button data-group="dialog" data-value="Uit" onclick="cmd('PSDEH OFF')">Uit</button>
+    <button data-group="dialog" data-value="Laag" onclick="cmd('PSDEH LOW')">Laag</button>
+    <button data-group="dialog" data-value="Midden" onclick="cmd('PSDEH MED')">Midden</button>
+    <button data-group="dialog" data-value="Hoog" onclick="cmd('PSDEH HIGH')">Hoog</button>
+    <div class="sub" title="Comprimeert het dynamisch bereik van Dolby/DTS: hard en zacht dichter bij elkaar (handig 's avonds).">Dynamic Compression ⓘ</div>
+    <button data-group="drc" data-value="Auto" onclick="cmd('PSDRC AUTO')">Auto</button>
+    <button data-group="drc" data-value="Laag" onclick="cmd('PSDRC LOW')">Laag</button>
+    <button data-group="drc" data-value="Midden" onclick="cmd('PSDRC MID')">Midden</button>
+    <button data-group="drc" data-value="Hoog" onclick="cmd('PSDRC HI')">Hoog</button>
+    <button data-group="drc" data-value="Uit" onclick="cmd('PSDRC OFF')">Uit</button>
+    <div class="sub" title="Verzacht de hoge tonen van films met een felle mix.">Cinema EQ ⓘ</div>
+    <button data-group="cinema_eq" data-value="Aan" onclick="cmd('PSCINEMA EQ.ON')">Aan</button>
+    <button data-group="cinema_eq" data-value="Uit" onclick="cmd('PSCINEMA EQ.OFF')">Uit</button>
+    <div class="sub" title="Herstelt hoge tonen en bas van gecomprimeerde audio (mp3, streaming).">Compressed Audio Restorer ⓘ</div>
+    <button data-group="restorer" data-value="Uit" onclick="cmd('PSRSTR OFF')">Uit</button>
+    <button data-group="restorer" data-value="Laag" onclick="cmd('PSRSTR LOW')">Laag</button>
+    <button data-group="restorer" data-value="Midden" onclick="cmd('PSRSTR MED')">Midden</button>
+    <button data-group="restorer" data-value="Hoog" onclick="cmd('PSRSTR HI')">Hoog</button>
+    <div class="sub" title="Mag de Dolby/DTS-upmixer ook de hoogtekanalen gebruiken bij een niet-native bron.">DTS Neural:X ⓘ</div>
+    <button data-group="neural_x" data-value="Aan" onclick="cmd('PSNEURAL ON')">Aan</button>
+    <button data-group="neural_x" data-value="Uit" onclick="cmd('PSNEURAL OFF')">Uit</button>
+    <div class="sub" title="Spreidt het centerkanaal over de front-speakers (upmixer).">Center Spread ⓘ</div>
+    <button data-group="center_spread" data-value="Aan" onclick="cmd('PSCES ON')">Aan</button>
+    <button data-group="center_spread" data-value="Uit" onclick="cmd('PSCES OFF')">Uit</button>
+  </div>
+
+  <div class="group">
+    <h2>Toon</h2>
+    <button data-group="tone_ctrl" data-value="Aan" onclick="cmd('PSTONE CTRL ON')">Toonregeling aan</button>
+    <button data-group="tone_ctrl" data-value="Uit" onclick="cmd('PSTONE CTRL OFF')">Uit</button>
+    <div class="rangewrap">
+      <span style="min-width:4em;">Bass</span>
+      <input type="range" id="bassSlider" min="-6" max="6" step="1" value="0"
+             oninput="dbLabel('bassVal', this.value)" onchange="cmd('PSBAS ' + levelCode(this.value))">
+      <span id="bassVal">0 dB</span>
+    </div>
+    <div class="rangewrap">
+      <span style="min-width:4em;">Treble</span>
+      <input type="range" id="trebleSlider" min="-6" max="6" step="1" value="0"
+             oninput="dbLabel('trebleVal', this.value)" onchange="cmd('PSTRE ' + levelCode(this.value))">
+      <span id="trebleVal">0 dB</span>
+    </div>
+    <div class="sub">Bass en treble werken alleen met toonregeling aan (en niet in Direct/Pure Direct).</div>
+  </div>
+
+  <div class="group">
+    <h2>Kanaalniveaus</h2>
+    <div class="rangewrap">
+      <span style="min-width:4em;">Center</span>
+      <input type="range" id="centerSlider" min="-12" max="12" step="0.5" value="0"
+             oninput="dbLabel('centerVal', this.value)" onchange="cmd('CVC ' + levelCode(this.value))">
+      <span id="centerVal">0.0 dB</span>
+    </div>
+    <div class="rangewrap">
+      <span style="min-width:4em;">Sub</span>
+      <input type="range" id="subSlider" min="-12" max="12" step="0.5" value="0"
+             oninput="dbLabel('subVal', this.value)" onchange="cmd('CVSW ' + levelCode(this.value))">
+      <span id="subVal">0.0 dB</span>
+    </div>
+    <div class="sub">Tijdelijke aanpassing bovenop de Audyssey-kalibratie.</div>
+  </div>
+
+  <div class="group">
+    <h2>Sleep Timer</h2>
+    <button data-group="sleep" data-value="Uit" onclick="cmd('SLPOFF')">Uit</button>
+    {% for m in [30, 60, 90, 120] %}
+    <button data-group="sleep" data-value="{{ m }} min" onclick="cmd('SLP{{ '%03d' % m }}')">{{ m }} min</button>
+    {% endfor %}
+  </div>
+
+  <div class="group">
+    <h2>HDMI &amp; toestel</h2>
+    <div class="sub">HDMI Monitor-uitgang</div>
+    <button data-group="hdmi_monitor" data-value="Auto" onclick="cmd('VSMONIAUTO')">Auto</button>
+    <button data-group="hdmi_monitor" data-value="Out 1" onclick="cmd('VSMONI1')">Out 1</button>
+    <button data-group="hdmi_monitor" data-value="Out 2" onclick="cmd('VSMONI2')">Out 2</button>
+    <div class="sub">Display</div>
+    <button data-group="dimmer" data-value="Helder" onclick="cmd('DIM BRI')">Helder</button>
+    <button data-group="dimmer" data-value="Gedimd" onclick="cmd('DIM DIM')">Gedimd</button>
+    <button data-group="dimmer" data-value="Donker" onclick="cmd('DIM DAR')">Donker</button>
+    <button data-group="dimmer" data-value="Uit" onclick="cmd('DIM OFF')">Uit</button>
+    <div class="sub">ECO-modus</div>
+    <button data-group="eco" data-value="Aan" onclick="cmd('ECOON')">Aan</button>
+    <button data-group="eco" data-value="Auto" onclick="cmd('ECOAUTO')">Auto</button>
+    <button data-group="eco" data-value="Uit" onclick="cmd('ECOOFF')">Uit</button>
+  </div>
+
+  {% for z in ["2", "3"] %}
+  <div class="group">
+    <h2>Zone {{ z }}</h2>
+    <button data-group="zone{{ z }}.power" data-value="Aan" onclick="cmd('Z{{ z }}ON')">Aan</button>
+    <button data-group="zone{{ z }}.power" data-value="Uit" onclick="cmd('Z{{ z }}OFF')">Uit</button>
+    <button data-group="zone{{ z }}.mute" data-value="Aan"
+            onclick="cmd(S.zone{{ z }}?.mute === 'Aan' ? 'Z{{ z }}MUOFF' : 'Z{{ z }}MUON')">Mute aan/uit</button>
+    <div class="rangewrap">
+      <input type="range" id="zone{{ z }}VolSlider" min="0" max="70" step="1" value="0"
+             oninput="volLabel('zone{{ z }}VolVal', this.value)" onchange="cmd('Z{{ z }}' + volCode(this.value))">
+      <span id="zone{{ z }}VolVal">-</span>
+    </div>
+    <select id="zone{{ z }}InputSelect" onchange="cmd('Z{{ z }}' + this.value)">
+      <option value="SOURCE">Volgt hoofdzone</option>
+      {% for code, label in inputs.items() %}
+      <option value="{{ code }}">{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% endfor %}
+
+  <div class="raw">
+    <h2 style="font-size:0.95rem; color:#aaa; font-weight:normal;">Raw telnet-commando (advanced)</h2>
+    <input type="text" id="rawCmd" placeholder="bv. PSDYNEQ ? of MV45">
+    <button onclick="sendRaw()">Stuur</button>
+  </div>
+
+  <div id="log"></div>
+
+<script>
+let S = {};   // laatste status
+
+// Denon-volumeschaal: 0-98 in stappen van 0,5; '575' = 57,5. 80 = 0 dB.
+function volCode(v) {
+  const n = Number(v);
+  return String(Math.floor(n)).padStart(2, '0') + (n % 1 ? '5' : '');
+}
+// Niveaus rond 50 = 0 dB: +2 -> '52', -2,5 -> '475'.
+function levelCode(db) { return volCode(50 + Number(db)); }
+function volLabel(id, v) {
+  const n = Number(v);
+  document.getElementById(id).textContent = `${n.toFixed(1)} (${(n - 80).toFixed(1)} dB)`;
+}
+function dbLabel(id, v) {
+  const n = Number(v);
+  document.getElementById(id).textContent = `${n > 0 ? '+' : ''}${n.toFixed(1)} dB`;
+}
+
+async function post(url, cmd) {
+  log(`> ${cmd}`);
+  try {
+    const res = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd }),
+    });
+    const data = await res.json();
+    log(`< ${data.ok ? (data.reply || []).join(' | ') || 'ok' : 'FOUT: ' + data.error}`);
+  } catch (e) {
+    log(`< FOUT: ${e}`);
+  }
+  setTimeout(refreshStatus, 400);
+}
+function cmd(c) { return post('/api/send', c); }
+function sendRaw() {
+  const c = document.getElementById('rawCmd').value.trim();
+  if (c) post('/api/raw', c);
+}
+
+function statTile(label, value, cls) {
+  return `<div><div class="stat-label">${label}</div><div class="stat-value ${cls||''}">${value ?? '–'}</div></div>`;
+}
+const onOff = v => v === 'Aan' ? 'on' : 'off';
+const db = v => v == null ? null : `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`;
+
+function renderVfd(d) {
+  const standby = d.power === 'Uit';
+  const vol = d.volume != null ? `${d.volume.toFixed(1)}` : '';
+  document.getElementById('vfdLine1Left').textContent = standby ? 'STANDBY' : (d.input_name || '–').toUpperCase();
+  document.getElementById('vfdLine1Right').textContent = standby ? '' : (d.mute === 'Aan' ? 'MUTE' : vol);
+  document.getElementById('vfdLine2').textContent = standby ? '' : (d.surround || '–');
+  document.getElementById('vfdLine2Right').textContent = standby ? '' : (d.dynamic_eq === 'Aan' ? 'D.EQ' : '');
+  document.getElementById('vfdPanel').style.opacity = standby ? '0.35' : '1';
+}
+
+function videoInfo(d) {
+  if (!d.video_in) return null;
+  return d.video_out && d.video_out !== d.video_in ? `${d.video_in} → ${d.video_out}` : d.video_in;
+}
+
+async function refreshStatus() {
+  let d;
+  try {
+    const res = await fetch('/api/status');
+    d = await res.json();
+  } catch (e) {
+    d = { ok: false, error: String(e) };
+  }
+  const err = document.getElementById('err');
+  if (!d.ok) {
+    err.style.display = 'block';
+    err.textContent = `Receiver niet bereikbaar: ${d.error}`;
+    return;
+  }
+  err.style.display = 'none';
+  S = d;
+  renderVfd(d);
+  const ch = d.channels || {};
+  const z = n => d[`zone${n}`] || {};
+  document.getElementById('statusgrid').innerHTML =
+    statTile('Power', d.power, onOff(d.power)) +
+    statTile('Mute', d.mute, d.mute === 'Aan' ? 'off' : '') +
+    statTile('Volume', d.volume != null ? `${d.volume.toFixed(1)} (${d.volume_db.toFixed(1)} dB)` : null) +
+    statTile('Bron', d.input_name) +
+    statTile('Surround', d.surround) +
+    statTile('Signaal', d.signal) +
+    statTile('Sample rate', d.sample_rate) +
+    statTile('Video', videoInfo(d)) +
+    statTile('MultEQ', d.multeq, d.multeq === 'Uit' ? 'off' : 'on') +
+    statTile('Dynamic EQ', d.dynamic_eq, onOff(d.dynamic_eq)) +
+    statTile('Ref. Level', d.ref_level != null ? `${d.ref_level} dB` : null) +
+    statTile('Dynamic Volume', d.dynamic_vol) +
+    statTile('Dirac Live', d.dirac) +
+    statTile('Dialog Enh.', d.dialog) +
+    statTile('Compressie', d.drc) +
+    statTile('Toon (B/T)', d.tone_ctrl === 'Aan' && d.bass != null ? `${db(d.bass)} / ${db(d.treble)}` : d.tone_ctrl) +
+    statTile('Center', db(ch.C)) +
+    statTile('Sub', db(ch.SW)) +
+    statTile('LFE', d.lfe != null ? `${d.lfe} dB` : null) +
+    statTile('Audio delay', d.audio_delay_ms != null ? `${d.audio_delay_ms} ms` : null) +
+    statTile('Sleep', d.sleep) +
+    statTile('HDMI Monitor', d.hdmi_monitor) +
+    statTile('ECO', d.eco) +
+    statTile('Auto-standby', d.auto_standby) +
+    statTile('Zone 2', z(2).power === 'Aan' ? `${z(2).source || 'Aan'}${z(2).volume != null ? ' · ' + z(2).volume : ''}` : z(2).power, onOff(z(2).power)) +
+    statTile('Zone 3', z(3).power === 'Aan' ? `${z(3).source || 'Aan'}${z(3).volume != null ? ' · ' + z(3).volume : ''}` : z(3).power, onOff(z(3).power));
+
+  // Sliders/selects synchroon zetten met de echte status (zonder 'change'-event)
+  const vs = document.getElementById('volSlider');
+  vs.max = d.volume_max;
+  if (d.volume != null) { vs.value = d.volume; volLabel('volVal', d.volume); }
+  for (const n of [2, 3]) {
+    const s = document.getElementById(`zone${n}VolSlider`);
+    s.max = d.volume_max;
+    if (z(n).volume != null) { s.value = z(n).volume; volLabel(`zone${n}VolVal`, z(n).volume); }
+    if (z(n).source) setSelectByLabel(`zone${n}InputSelect`, z(n).source);
+  }
+  syncSlider('bassSlider', 'bassVal', d.bass);
+  syncSlider('trebleSlider', 'trebleVal', d.treble);
+  syncSlider('centerSlider', 'centerVal', ch.C);
+  syncSlider('subSlider', 'subVal', ch.SW);
+  if (d.input) document.getElementById('inputSelect').value = d.input;
+
+  updateButtonStates(d);
+}
+
+function syncSlider(id, labelId, v) {
+  if (v == null) return;
+  document.getElementById(id).value = v;
+  dbLabel(labelId, v);
+}
+
+const TOGGLE_GROUPS = new Set(['mute', 'zone2.mute', 'zone3.mute']);
+
+function lookup(d, path) {
+  return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), d);
+}
+
+function updateButtonStates(d) {
+  document.querySelectorAll('button[data-group]').forEach(btn => {
+    const group = btn.dataset.group;
+    const want = btn.dataset.value;
+    let current = lookup(d, group);
+    if (group === 'surround' && current) current = current.toUpperCase();
+    btn.classList.remove('btn-on', 'btn-off', 'btn-selected');
+    if (TOGGLE_GROUPS.has(group)) {
+      if (current === want) btn.classList.add('btn-off');   // gemute = rood
+      return;
+    }
+    if (current == null || String(current) !== want) return;
+    if (want === 'Aan') btn.classList.add('btn-on');
+    else if (want === 'Uit') btn.classList.add('btn-off');
+    else btn.classList.add('btn-selected');
+  });
+}
+
+function setSelectByLabel(selectId, label) {
+  const el = document.getElementById(selectId);
+  for (const opt of el.options) {
+    if (opt.textContent === label) { el.value = opt.value; return; }
+  }
+}
+
+function log(line) {
+  const el = document.getElementById('log');
+  el.textContent = line + '\n' + el.textContent;
+}
+
+refreshStatus();
+setInterval(refreshStatus, 15000);
+</script>
+</body>
+</html>

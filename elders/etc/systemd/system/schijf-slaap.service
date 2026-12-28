@@ -1,0 +1,11 @@
+[Unit]
+Description=HDD's in standby na 10 min stilte (hdparm -y, zie /home/pi/scripts/schijf_slaap.py)
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/bin/python3 /home/pi/scripts/schijf_slaap.py
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

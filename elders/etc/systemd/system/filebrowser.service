@@ -1,0 +1,13 @@
+[Unit]
+Description=File Browser
+After=network.target
+
+[Service]
+Type=simple
+User=pi
+ExecStart=/usr/local/bin/filebrowser -a 0.0.0.0 -p 8081 -r /mnt/data -d /home/pi/filebrowser.db --noauth
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

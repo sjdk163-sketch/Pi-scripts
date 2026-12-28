@@ -1,0 +1,12 @@
+[Unit]
+Description=Dashticz Dashboard
+After=network.target
+
+[Service]
+WorkingDirectory=/home/pi/domoticz/dev/dashticz
+ExecStart=/usr/bin/php -S 0.0.0.0:8082
+Restart=always
+User=pi
+
+[Install]
+WantedBy=multi-user.target

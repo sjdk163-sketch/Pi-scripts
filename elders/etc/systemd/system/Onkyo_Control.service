@@ -1,0 +1,13 @@
+[Unit]
+Description=Onkyo TX-NR929 eISCP control (Flask)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /home/pi/Onkyo_Control/app.py
+WorkingDirectory=/home/pi/Onkyo_Control
+EnvironmentFile=/home/pi/Onkyo_Control/.env
+Restart=always
+User=pi
+
+[Install]
+WantedBy=multi-user.target

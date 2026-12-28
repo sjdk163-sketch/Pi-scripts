@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Onkyo TX-NR929 Control</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 24px; max-width: 640px; }
+  h1 { font-size: 1.3rem; margin-bottom: 16px; }
+  /*
+    Virtueel VFD-paneel: het echte front-display-commando (FLD) blijkt op
+    dit toestel niet via het netwerk beschikbaar (geverifieerd 2026-09-01:
+    geen antwoord op query, geen broadcast bij echte display-wijzigingen
+    zoals Dynamic EQ/Listening Mode schakelen). Dit is dus geen 1-op-1
+    kopie van de fysieke pixels, maar een "look-alike" paneel met dezelfde
+    kerninfo (bron, volume, modus), in dezelfde stijl als een VFD-scherm.
+  */
+  .vfd {
+    background: #050806; border: 3px solid #1a1a1a; border-radius: 6px;
+    padding: 14px 18px; margin-bottom: 18px; font-family: 'Courier New', monospace;
+    box-shadow: inset 0 0 12px rgba(0,0,0,0.6);
+  }
+  .vfd-line {
+    color: #6fd8ff; text-shadow: 0 0 6px rgba(111,216,255,0.65), 0 0 2px rgba(111,216,255,0.9);
+    font-size: 1.15rem; letter-spacing: 0.04em; white-space: pre;
+    display: flex; justify-content: space-between;
+  }
+  .vfd-line.dim { color: #3a8aa8; text-shadow: 0 0 4px rgba(58,138,168,0.5); font-size: 0.85rem; margin-top: 6px; }
+  .vfd-note { font-size: 0.68rem; color: #555; margin-top: 8px; text-align: right; }
+  .statusgrid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px;
+    background: #1a1a1a; border: 1px solid #333; border-radius: 10px; padding: 14px; margin-bottom: 24px;
+  }
+  .stat-label { font-size: 0.72rem; color: #888; text-transform: uppercase; letter-spacing: 0.03em; }
+  .stat-value { font-size: 1.05rem; color: #eee; font-variant-numeric: tabular-nums; }
+  .stat-value.on { color: #2a6; }
+  .stat-value.off { color: #888; }
+  .group { margin-bottom: 22px; }
+  .group h2 { font-size: 0.95rem; color: #aaa; margin-bottom: 8px; font-weight: normal; }
+  button {
+    background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
+    padding: 10px 14px; margin: 3px 5px 3px 0; font-size: 0.9rem; cursor: pointer;
+  }
+  button:hover { background: #333; }
+  /* Weerspiegelt de actuele receiver-status op de knop zelf: groen voor
+     aan/positieve keuze, rood voor uit/gemute, blauw-accent voor een
+     neutrale gekozen optie (HDMI-uitgang, sleep-duur, ...). */
+  button.btn-on { background: rgba(34,170,102,0.18); border-color: #2a6; color: #7fe6b8; font-weight: 600; }
+  button.btn-off { background: rgba(255,90,90,0.16); border-color: #a33; color: #ff9a9a; font-weight: 600; }
+  button.btn-selected { background: rgba(70,140,255,0.18); border-color: #4a90e2; color: #a7cbf5; font-weight: 600; }
+  select {
+    background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
+    padding: 9px 10px; font-size: 0.9rem; margin: 3px 5px 3px 0;
+  }
+  input[type="range"] { width: 220px; vertical-align: middle; }
+  .rangewrap { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+  .rangewrap span { font-variant-numeric: tabular-nums; min-width: 2.5em; display: inline-block; }
+  .raw { margin-top: 28px; padding-top: 16px; border-top: 1px solid #333; }
+  .raw input[type="text"] {
+    background: #222; color: #eee; border: 1px solid #444; border-radius: 8px;
+    padding: 9px 10px; font-size: 0.9rem; width: 160px;
+  }
+  #log { font-size: 0.78rem; color: #666; margin-top: 20px; white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
+</style>
+</head>
+<body>
+  <h1>🎛 Onkyo TX-NR929</h1>
+
+  <div class="vfd" id="vfdPanel">
+    <div class="vfd-line"><span id="vfdLine1Left">–</span><span id="vfdLine1Right"></span></div>
+    <div class="vfd-line dim"><span id="vfdLine2">–</span></div>
+  </div>
+
+  <div class="statusgrid" id="statusgrid">Status laden...</div>
+
+  <div class="group">
+    <h2>Power &amp; Mute</h2>
+    <button data-group="power" data-value="Aan" onclick="send('power_on')">Aan</button>
+    <button data-group="power" data-value="Uit" onclick="send('power_off')">Uit</button>
+    <button data-group="mute" data-value="Aan" onclick="send('mute_toggle')">Mute aan/uit</button>
+  </div>
+
+  <div class="group">
+    <h2>Volume</h2>
+    <div class="rangewrap">
+      <input type="range" id="volSlider" min="0" max="50" step="0.5" value="0" oninput="document.getElementById('volVal').textContent=Number(this.value).toFixed(1)" onchange="setValue('MVL', toHex2(Math.round(this.value * 2)))">
+      <span id="volVal">-</span>
+    </div>
+    <button onclick="send('volume_down')">Vol -</button>
+    <button onclick="send('volume_up')">Vol +</button>
+  </div>
+
+  <div class="group">
+    <h2>Input</h2>
+    <select id="inputSelect" onchange="setValue('SLI', this.value)">
+      {% for code, label in sli_inputs.items() %}
+      <option value="{{ code }}">{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="group">
+    <h2>Listening Mode</h2>
+    <select id="lmdSelect" onchange="setValue('LMD', this.value)">
+      {% for code, label in listening_modes.items() %}
+      <option value="{{ code }}">{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="group">
+    <h2>Audyssey</h2>
+    <div style="margin-bottom:6px; color:#888; font-size:0.82rem;">Dynamic EQ</div>
+    <button data-group="dynamic_eq" data-value="Aan" onclick="send('dynamic_eq_on')">Aan</button>
+    <button data-group="dynamic_eq" data-value="Uit" onclick="send('dynamic_eq_off')">Uit</button>
+    <div style="margin:10px 0 6px; color:#888; font-size:0.82rem;">Dynamic Volume</div>
+    <button data-group="dynamic_vol" data-value="Uit" onclick="send('dynamic_vol_off')">Uit</button>
+    <button data-group="dynamic_vol" data-value="Licht" onclick="send('dynamic_vol_light')">Licht</button>
+    <button data-group="dynamic_vol" data-value="Gemiddeld" onclick="send('dynamic_vol_medium')">Gemiddeld</button>
+    <button data-group="dynamic_vol" data-value="Zwaar" onclick="send('dynamic_vol_heavy')">Zwaar</button>
+    <div style="margin:10px 0 6px; color:#888; font-size:0.82rem;">MultEQ (kamercorrectie)</div>
+    <button data-group="multeq" data-value="Uit" onclick="send('multeq_off')">Uit</button>
+    <button data-group="multeq" data-value="Movie" onclick="send('multeq_movie')">Movie</button>
+    <button data-group="multeq" data-value="Music" onclick="send('multeq_music')">Music</button>
+  </div>
+
+  <div class="group">
+    <h2>Toon (Front)</h2>
+    <div class="rangewrap">
+      <span style="min-width:4em;">Bass</span>
+      <input type="range" id="bassSlider" min="-10" max="10" value="0" oninput="document.getElementById('bassVal').textContent=this.value" onchange="setValue('TFRB', toSignedHex(this.value))">
+      <span id="bassVal">0</span>
+    </div>
+    <div class="rangewrap">
+      <span style="min-width:4em;">Treble</span>
+      <input type="range" id="trebleSlider" min="-10" max="10" value="0" oninput="document.getElementById('trebleVal').textContent=this.value" onchange="setValue('TFRT', toSignedHex(this.value))">
+      <span id="trebleVal">0</span>
+    </div>
+  </div>
+
+  <div class="group">
+    <h2>Kanaalniveaus</h2>
+    <div class="rangewrap">
+      <span style="min-width:4em;">Center</span>
+      <input type="range" id="centerSlider" min="-12" max="12" step="0.5" value="0" oninput="document.getElementById('centerVal').textContent=Number(this.value).toFixed(1)+' dB'" onchange="setValue('CTL', toSignedDecimal(this.value * 2))">
+      <span id="centerVal">0.0 dB</span>
+    </div>
+    <div class="rangewrap">
+      <span style="min-width:4em;">Sub</span>
+      <input type="range" id="subSlider" min="-15" max="12" step="0.5" value="0" oninput="document.getElementById('subVal').textContent=Number(this.value).toFixed(1)+' dB'" onchange="setValue('SWL', toSignedDecimal(this.value * 2))">
+      <span id="subVal">0.0 dB</span>
+    </div>
+    <div style="margin:10px 0 6px; color:#888; font-size:0.82rem;" title="Lijnt de fase van de subwoofer af op de hoofdspeakers, zodat lage tonen elkaar versterken i.p.v. deels uitdoven — strakkere bas.">Phase Matching Bass ⓘ</div>
+    <button data-group="phase_matching_bass" data-value="Aan" onclick="send('phase_matching_bass_on')">Aan</button>
+    <button data-group="phase_matching_bass" data-value="Uit" onclick="send('phase_matching_bass_off')">Uit</button>
+    <div style="margin:10px 0 6px; color:#888; font-size:0.82rem;" title="Herstelt/verrijkt audio die door lossy compressie (mp3, streaming) verlies heeft geleden.">Music Optimizer ⓘ</div>
+    <button data-group="music_optimizer" data-value="Aan" onclick="send('music_optimizer_on')">Aan</button>
+    <button data-group="music_optimizer" data-value="Uit" onclick="send('music_optimizer_off')">Uit</button>
+  </div>
+
+  <div class="group">
+    <h2>HDMI Output</h2>
+    <button data-group="hdmi_out" data-value="Main" onclick="send('hdmi_out_main')">Main</button>
+    <button data-group="hdmi_out" data-value="Sub" onclick="send('hdmi_out_sub')">Sub</button>
+    <button data-group="hdmi_out" data-value="Beide" onclick="send('hdmi_out_both')">Beide</button>
+    <button data-group="hdmi_out" data-value="Analoog" onclick="send('hdmi_out_analog')">Analoog</button>
+  </div>
+
+  <div class="group">
+    <h2>Sleep Timer</h2>
+    <button data-group="sleep" data-value="Uit" onclick="send('sleep_off')">Uit</button>
+    <button data-group="sleep" data-value="10 min" onclick="setValue('SLP', toHex2(10))">10 min</button>
+    <button data-group="sleep" data-value="30 min" onclick="setValue('SLP', toHex2(30))">30 min</button>
+    <button data-group="sleep" data-value="60 min" onclick="setValue('SLP', toHex2(60))">60 min</button>
+    <button data-group="sleep" data-value="90 min" onclick="setValue('SLP', toHex2(90))">90 min</button>
+  </div>
+
+  <div class="group">
+    <h2>Zone 2</h2>
+    <button data-group="zone2_power" data-value="Aan" onclick="send('zone2_on')">Aan</button>
+    <button data-group="zone2_power" data-value="Uit" onclick="send('zone2_off')">Uit</button>
+    <button data-group="zone2_mute" data-value="Aan" onclick="send('zone2_mute_toggle')">Mute aan/uit</button>
+    <div class="rangewrap">
+      <input type="range" id="zone2VolSlider" min="0" max="50" step="0.5" value="0" oninput="document.getElementById('zone2VolVal').textContent=Number(this.value).toFixed(1)" onchange="setValue('ZVL', toHex2(Math.round(this.value * 2)))">
+      <span id="zone2VolVal">-</span>
+    </div>
+    <select id="zone2InputSelect" onchange="setValue('ZSL', this.value)">
+      {% for code, label in sli_inputs.items() %}
+      <option value="{{ code }}">{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="raw">
+    <h2 style="font-size:0.95rem; color:#aaa; font-weight:normal;">Raw ISCP-commando (advanced)</h2>
+    <input type="text" id="rawCmd" placeholder="bv. ADQQSTN of MVL32">
+    <button onclick="sendRaw()">Stuur</button>
+  </div>
+
+  <div id="log"></div>
+
+<script>
+function toHex2(v) {
+  return Number(v).toString(16).toUpperCase().padStart(2, '0');
+}
+function toSignedHex(v) {
+  const n = Number(v);
+  if (n === 0) return "00";
+  const sign = n > 0 ? "+" : "-";
+  return sign + Math.abs(n).toString(16).toUpperCase();
+}
+// CTL/SWL (center/sub-niveau) gebruiken géén hex zoals TFR, maar gewoon
+// ondertekende DECIMALEN — live bevestigd: 'CTL-3', 'SWL00'.
+function toSignedDecimal(v) {
+  const n = Math.round(Number(v));
+  if (n === 0) return "00";
+  return n > 0 ? `+${n}` : `${n}`;
+}
+
+async function send(cmd) {
+  log(`> ${cmd}`);
+  const res = await fetch(`/api/command/${cmd}`, { method: 'POST' });
+  const data = await res.json();
+  log(`< ${JSON.stringify(data)}`);
+  refreshStatus();
+}
+
+async function setValue(prefix, value) {
+  log(`> ${prefix}${value}`);
+  const res = await fetch(`/api/set/${prefix}/${value}`, { method: 'POST' });
+  const data = await res.json();
+  log(`< ${JSON.stringify(data)}`);
+  refreshStatus();
+}
+
+async function sendRaw() {
+  const cmd = document.getElementById('rawCmd').value.trim();
+  if (!cmd) return;
+  log(`> raw ${cmd}`);
+  const res = await fetch(`/api/raw/${cmd}`, { method: 'POST' });
+  const data = await res.json();
+  log(`< ${JSON.stringify(data)}`);
+  refreshStatus();
+}
+
+function statTile(label, value, cls) {
+  return `<div><div class="stat-label">${label}</div><div class="stat-value ${cls||''}">${value ?? '–'}</div></div>`;
+}
+
+// Nagebootst VFD-scherm — de echte pixel-tekst (FLD) is niet over het
+// netwerk beschikbaar op dit toestel, dus dit bouwt hetzelfde soort regel
+// op uit wat we wél betrouwbaar uitlezen: bron links, volume rechts op
+// regel 1 (zoals een receiver dat toont), modus + mute op regel 2.
+function renderVfd(d) {
+  const source = (d.power?.value === 'Uit') ? 'STANDBY' : (d.input?.value || '–').toUpperCase();
+  const vol = d.volume?.value != null ? `VOL ${d.volume.value.toFixed(1)}` : '';
+  document.getElementById('vfdLine1Left').textContent = source;
+  document.getElementById('vfdLine1Right').textContent = d.mute?.value === 'Aan' ? 'MUTE' : vol;
+
+  const mode = d.listening_mode?.value || '';
+  const dEq = d.dynamic_eq?.value === 'Aan' ? ' · D.EQ' : '';
+  document.getElementById('vfdLine2').textContent = mode ? `${mode}${dEq}` : '–';
+
+  document.getElementById('vfdPanel').style.opacity = (d.power?.value === 'Uit') ? '0.35' : '1';
+}
+
+async function refreshStatus() {
+  const res = await fetch('/api/status');
+  const d = await res.json();
+  renderVfd(d);
+  const grid = document.getElementById('statusgrid');
+  grid.innerHTML =
+    statTile('Power', d.power?.value, d.power?.value === 'Aan' ? 'on' : 'off') +
+    statTile('Mute', d.mute?.value, d.mute?.value === 'Aan' ? 'off' : '') +
+    statTile('Volume', d.volume?.value != null ? `${d.volume.value.toFixed(1)}/${d.volume.max}` : null) +
+    statTile('Input', d.input?.value) +
+    statTile('Listening Mode', d.listening_mode?.value) +
+    statTile('Dynamic EQ', d.dynamic_eq?.value, d.dynamic_eq?.value === 'Aan' ? 'on' : 'off') +
+    statTile('Dynamic Volume', d.dynamic_vol?.value) +
+    statTile('MultEQ', d.multeq?.value, d.multeq?.value === 'Uit' ? 'off' : 'on') +
+    statTile('Toon (B/T)', (d.tone?.bass != null) ? `${d.tone.bass} / ${d.tone.treble}` : null) +
+    statTile('HDMI Out', d.hdmi_out?.value) +
+    statTile('Sleep', d.sleep?.value) +
+    statTile('Zone 2', d.zone2_power?.value, d.zone2_power?.value === 'Aan' ? 'on' : 'off') +
+    statTile('Zone 2 Volume', d.zone2_power?.value === 'Aan' && d.zone2_volume?.value != null ? `${d.zone2_volume.value.toFixed(1)}/${d.zone2_volume.max}` : null) +
+    statTile('Audio formaat', formatAudioInfo(d.audio_info)) +
+    statTile('Audio kanalen', d.audio_info?.output_channels) +
+    statTile('Video', formatVideoInfo(d.video_info)) +
+    statTile('Tuner', d.tuner_freq?.value) +
+    statTile('Center Level', d.center_level?.value != null ? `${d.center_level.value.toFixed(1)} dB` : null) +
+    statTile('Sub Level', d.sub_level?.value != null ? `${d.sub_level.value.toFixed(1)} dB` : null) +
+    statTile('Phase Matching Bass', d.phase_matching_bass?.value, d.phase_matching_bass?.value === 'Aan' ? 'on' : 'off') +
+    statTile('Music Optimizer', d.music_optimizer?.value, d.music_optimizer?.value === 'Aan' ? 'on' : 'off');
+
+  // Sliders/selects synchroon zetten met de echte status (zonder een 'change'-event te vuren)
+  if (d.volume?.value != null) document.getElementById('volSlider').value = d.volume.value, document.getElementById('volVal').textContent = d.volume.value.toFixed(1);
+  if (d.zone2_volume?.value != null) document.getElementById('zone2VolSlider').value = d.zone2_volume.value, document.getElementById('zone2VolVal').textContent = d.zone2_volume.value.toFixed(1);
+  if (d.tone?.bass != null) document.getElementById('bassSlider').value = d.tone.bass, document.getElementById('bassVal').textContent = d.tone.bass;
+  if (d.tone?.treble != null) document.getElementById('trebleSlider').value = d.tone.treble, document.getElementById('trebleVal').textContent = d.tone.treble;
+  if (d.center_level?.value != null) document.getElementById('centerSlider').value = d.center_level.value, document.getElementById('centerVal').textContent = d.center_level.value.toFixed(1)+' dB';
+  if (d.sub_level?.value != null) document.getElementById('subSlider').value = d.sub_level.value, document.getElementById('subVal').textContent = d.sub_level.value.toFixed(1)+' dB';
+  if (d.input?.value != null) setSelectByLabel('inputSelect', d.input.value);
+  if (d.zone2_input?.value != null) setSelectByLabel('zone2InputSelect', d.zone2_input.value);
+  if (d.listening_mode?.value != null) setSelectByLabel('lmdSelect', d.listening_mode.value);
+
+  updateButtonStates(d);
+}
+
+// Bij streaming-bronnen (Netwerk/AirPlay/Bluetooth) geeft de receiver geen
+// codec/sample-rate door (die velden blijven leeg) — toon dan gewoon de
+// bronpoort i.p.v. een lege waarde. Bij een echte bitstream (schijfje met
+// Dolby/DTS) zijn format+sample_rate wél gevuld.
+function formatAudioInfo(info) {
+  if (!info) return null;
+  if (info.format) return `${info.format}, ${info.sample_rate || '?'}`;
+  return info.input_port || null;
+}
+
+function formatVideoInfo(info) {
+  if (!info || !info.input_res || info.input_res === 'UNKNOWN') return null;
+  return info.output_res && info.output_res !== 'UNKNOWN'
+    ? `${info.input_res} → ${info.output_res}`
+    : info.input_res;
+}
+
+// 'mute' en 'zone2_mute' zijn losse toggle-knoppen (geen aan/uit-paar) —
+// data-value="Aan" markeert daarbij wanneer de knop rood moet oplichten
+// (= gemute), in plaats van een echte aan/uit-keuze te vergelijken.
+const TOGGLE_GROUPS = new Set(['mute', 'zone2_mute']);
+
+function updateButtonStates(d) {
+  document.querySelectorAll('button[data-group]').forEach(btn => {
+    const group = btn.dataset.group;
+    const btnValue = btn.dataset.value;
+    const current = d[group]?.value;
+    btn.classList.remove('btn-on', 'btn-off', 'btn-selected');
+
+    if (TOGGLE_GROUPS.has(group)) {
+      if (current === btnValue) btn.classList.add('btn-off'); // gemute = rood
+      return;
+    }
+    if (current == null || current !== btnValue) return;
+    if (btnValue === 'Aan') btn.classList.add('btn-on');
+    else if (btnValue === 'Uit') btn.classList.add('btn-off');
+    else btn.classList.add('btn-selected');
+  });
+}
+
+function setSelectByLabel(selectId, label) {
+  const el = document.getElementById(selectId);
+  for (const opt of el.options) {
+    if (opt.textContent === label) { el.value = opt.value; return; }
+  }
+}
+
+function log(line) {
+  const el = document.getElementById('log');
+  el.textContent = line + '\n' + el.textContent;
+}
+
+refreshStatus();
+setInterval(refreshStatus, 15000);
+</script>
+</body>
+</html>

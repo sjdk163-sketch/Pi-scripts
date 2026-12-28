@@ -1,0 +1,13 @@
+[Unit]
+Description=Pi-energy Flask dashboard
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /home/pi/Pi-energy/app.py
+WorkingDirectory=/home/pi/Pi-energy
+EnvironmentFile=/home/pi/Pi-energy/.env
+Restart=always
+User=pi
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Denon AVC-A10H telnet control (Flask)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /home/pi/Denon_Control/app.py
+WorkingDirectory=/home/pi/Denon_Control
+EnvironmentFile=/home/pi/Denon_Control/.env
+Restart=always
+User=pi
+
+[Install]
+WantedBy=multi-user.target

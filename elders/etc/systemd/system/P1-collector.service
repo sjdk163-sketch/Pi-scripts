@@ -1,0 +1,15 @@
+[Unit]
+Description=NILM P1-collector (1s P1 + warmtepomp naar nilm.db)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/Pi-energy
+ExecStart=/usr/bin/python3 /home/pi/Pi-energy/p1_collector.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
