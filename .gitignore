@@ -1,0 +1,15 @@
+# geheimen
+jellyfin_api_key
+*secret*
+*token*
+*.json
+# data, logs, back-ups
+*.log
+*.log.*
+*.txt
+*.bak
+*.bak-*
+# omgevingen en cache
+venv-*/
+__pycache__/
+.pytest_cache/
