@@ -59,6 +59,7 @@ import sys
 import urllib.parse
 import urllib.request
 
+from babelfish import Language
 from guessit import guessit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -94,6 +95,8 @@ VIDEO_EXT = {".mkv", ".mp4", ".avi", ".m4v", ".mov", ".ts", ".m2ts", ".wmv"}
 AUDIO_EXT = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".wma", ".aac", ".ape", ".wv", ".aiff", ".dts"}
 SUB_EXT = {".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt"}
 SAMPLE_MAX_BYTES = 150 * 1024 * 1024  # kleinere video met 'sample' in de naam = sample
+ROMMEL_MAX_BYTES = 20 * 1024 * 1024   # kleinere video = reclame/promo (bv. RARBG.com.mp4)
+BIJWERK_FRACTIE = 0.25                # bij een film: video < 25% van de grootste = bonusmateriaal
 
 DRY_RUN = False
 
@@ -234,12 +237,12 @@ def naar_controleren(bron, reden, resultaat):
     verplaats(bron, os.path.join(CONTROLEREN, naam))
 
 
-def ondertitels_zoeken(video, resultaat):
+def ondertitels_zoeken(video, resultaat, talen=None):
     """subliminal naast de video. Geeft het aantal gedownloade ondertitels terug."""
     if DRY_RUN or not os.path.exists(SUBLIMINAL):
         return 0
     cmd = [SUBLIMINAL, "download", "-m", str(SUB_MIN_SCORE)]
-    for taal in SUB_TALEN:
+    for taal in (talen or SUB_TALEN):
         cmd += ["-l", taal]
     try:
         r = subprocess.run(cmd + [video], capture_output=True, text=True, timeout=300,
@@ -310,8 +313,77 @@ def sub_achtervoegsel(sub, video_basis, i):
         taal = g.get("subtitle_language") or g.get("language")
         if isinstance(taal, list):
             taal = taal[0] if taal else None
+        if not taal:  # bv. Subs/Ara.srt of Subs/Vie.srt: de naam zelf is de taalcode
+            taal = taal_uit_naam(basis)
         rest = f".{taal.alpha3}" if taal else (f".{i}" if i else "")
     return rest + ext.lower()
+
+
+def taal_uit_naam(naam):
+    """babelfish-taal als naam een taalcode (ara, vie, nl) of Engelse taalnaam is, anders None."""
+    n = naam.strip().lower()
+    for maak in (lambda: Language(n) if len(n) == 3 else None,
+                 lambda: Language.fromalpha3b(n) if len(n) == 3 else None,
+                 lambda: Language.fromietf(n) if len(n) == 2 else None,
+                 lambda: Language.fromname(naam.strip().title())):
+        try:
+            taal = maak()
+            if taal:
+                return taal
+        except Exception:
+            pass
+    return None
+
+
+def talen_van(achter):
+    """'nl', 'en' of None: de gewenste taal in een achtervoegsel als '.nld.srt'."""
+    delen = {d.lower() for d in achter.split(".")[1:-1]}
+    for taal, codes in TAAL_CODES.items():
+        if delen & codes:
+            return taal
+    return None
+
+
+def sub_taal_gewenst(achter):
+    """True als de ondertitel Nederlands/Engels is of geen herkenbare taal heeft.
+    achter is het achtervoegsel uit sub_achtervoegsel, bv. '.nld.srt' of '.ara.srt'."""
+    delen = [d.lower() for d in achter.split(".")[1:-1]]
+    bekend = set().union(*TAAL_CODES.values())
+    talen = []
+    for d in delen:
+        if d in ("hi", "sdh", "cc", "forced"):  # vlaggen, geen taal (hi = slechthorend)
+            continue
+        if d in bekend:
+            talen.append(d)
+            continue
+        try:
+            Language.fromietf(d) if len(d) == 2 else Language(d)
+            talen.append(d)
+        except Exception:
+            pass
+    return not talen or any(t in bekend for t in talen)
+
+
+def hoofdvideos(videos, bron):
+    """(houden, weg). Reclame (< ROMMEL_MAX_BYTES) valt altijd af. Is de download
+    een film (map herkend als film, geen video als aflevering herkend), dan
+    vallen ook video's af die kleiner zijn dan BIJWERK_FRACTIE van de grootste
+    (extra's/featurettes). Een filmcollectie heeft video's van vergelijkbare
+    grootte en blijft dus heel."""
+    if len(videos) <= 1:
+        return list(videos), []
+    maat = {v: os.path.getsize(v) for v in videos}
+    weg = [v for v in videos if maat[v] < ROMMEL_MAX_BYTES]
+    houden = [v for v in videos if v not in weg]
+    if len(houden) > 1 and os.path.isdir(bron):
+        map_type = dict(guessit(os.path.basename(bron.rstrip("/")))).get("type")
+        afleveringen = any(herken(v, bron).get("type") == "episode" for v in houden)
+        if map_type != "episode" and not afleveringen:
+            grootste = max(maat[v] for v in houden)
+            extra = [v for v in houden if maat[v] < BIJWERK_FRACTIE * grootste]
+            weg += extra
+            houden = [v for v in houden if v not in extra]
+    return houden, weg
 
 
 def verwerk(bron, resultaat):
@@ -323,6 +395,11 @@ def verwerk(bron, resultaat):
             os.path.join(w, b) for w, _, bs in os.walk(bron) for b in bs
             if os.path.splitext(b)[1].lower() in VIDEO_EXT)
     videos = [v for v in videos if not is_sample(v)]
+    videos, overgeslagen = hoofdvideos(videos, bron)
+    if overgeslagen:
+        namen = [os.path.basename(v) for v in overgeslagen]
+        log(f"  niet geïmporteerd (reclame/extra's): {', '.join(namen)}")
+        resultaat.setdefault("overgeslagen", []).extend(namen)
     if not videos and muziek_bestanden(bron):
         verwerk_muziek(bron, resultaat)
         return
@@ -346,19 +423,29 @@ def verwerk(bron, resultaat):
 
     for v, doel, soort, label in plan:
         log(f"  {soort}: {os.path.basename(v)} -> {os.path.relpath(doel, '/media/HDD')}")
-        ondertitels_zoeken(v, resultaat)
         doel_basis = os.path.splitext(doel)[0]
         video_basis = os.path.splitext(os.path.basename(v))[0]
-        if os.path.isdir(bron):
-            subs = ondertitels(bron, video_basis, videos)
-        else:
+
+        def subs_bij_video():
+            if os.path.isdir(bron):
+                return ondertitels(bron, video_basis, videos)
             map_ = os.path.dirname(v)
-            subs = [os.path.join(map_, b) for b in os.listdir(map_)
+            return [os.path.join(map_, b) for b in os.listdir(map_)
                     if b.startswith(video_basis) and os.path.splitext(b)[1].lower() in SUB_EXT]
+
+        # Alleen online zoeken naar talen die de download zelf niet al heeft
+        meegeleverd = {talen_van(sub_achtervoegsel(s, video_basis, i))
+                       for i, s in enumerate(subs_bij_video())}
+        ontbreekt = [t for t in SUB_TALEN if t not in meegeleverd]
+        if ontbreekt:
+            ondertitels_zoeken(v, resultaat, ontbreekt)
+        subs = subs_bij_video()
         verplaats(v, doel)
         gebruikt = set()
         for i, s in enumerate(subs):
             achter = sub_achtervoegsel(s, video_basis, i)
+            if not sub_taal_gewenst(achter):
+                continue  # andere taal: blijft achter en gaat weg met het opruimen
             while doel_basis + achter in gebruikt:
                 achter = f".{i}{achter}"
             gebruikt.add(doel_basis + achter)
@@ -748,6 +835,8 @@ def telegram(resultaat):
         delen.append("⚠️ Audio-standaard mislukt: " + "; ".join(resultaat["audio_fout"]))
     if resultaat["twijfel"]:
         delen.append("❓ Controleren (BTDownload/_controleren): " + "; ".join(resultaat["twijfel"]))
+    if resultaat.get("overgeslagen"):
+        delen.append("🗑️ Niet geïmporteerd (reclame/extra's): " + ", ".join(resultaat["overgeslagen"]))
     if resultaat["fout"]:
         delen.append("⚠️ " + "; ".join(resultaat["fout"]))
     if not delen:
@@ -774,7 +863,7 @@ def ondertitels_inhalen():
         ontbreekt = [t for t in SUB_TALEN if t not in aanwezige_talen(pad)]
         if ontbreekt:
             voor = set(aanwezige_talen(pad))
-            ondertitels_zoeken(pad, {"subs": 0})
+            ondertitels_zoeken(pad, {"subs": 0}, ontbreekt)
             nieuw = sorted(set(aanwezige_talen(pad)) - voor)
             if nieuw:
                 gevonden.append(f"{naam} ({', '.join(nieuw)})")
