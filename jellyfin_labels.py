@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 jellyfin_labels.py - films en series waar de Pi 4 (Kodi) beter klinkt dan de
-Samsung-app, als collectie en tag in Jellyfin.
+Samsung-app, als afspeellijst en tag in Jellyfin.
 
 - "Beter op de Pi 4" (tag Pi4): een lossless- of Atmos-spoor dat de tv niet zelf
   kan afspelen (TrueHD, DTS-HD MA, DTS:X, FLAC/PCM). De Pi 4 stuurt het origineel
@@ -12,9 +12,20 @@ Samsung-app, als collectie en tag in Jellyfin.
 Per film (map in Films) of serie (map in Series) telt het beste bestand: één
 aflevering met lossless maakt de hele serie "Pi4". ffprobe-uitkomsten worden per
 bestand onthouden (pad + grootte + wijzigtijd), zodat een nachtelijke run alleen
-nieuwe bestanden bekijkt. De collecties en tags worden daarna gelijkgetrokken
+nieuwe bestanden bekijkt. De afspeellijsten en tags worden daarna gelijkgetrokken
 met die indeling: toevoegen wat erbij hoort, weghalen wat er niet (meer) bij hoort.
 Wat Jellyfin nog niet kent (net geïmporteerd), komt de volgende run mee.
+
+Afspeellijsten en geen collecties: met "films groeperen in collecties" (aan in
+de Samsung-app) verdwijnt een film in een collectie uit de filmlijst, en een
+collectie krijgt het jaar van de oudste film. Een afspeellijst verbergt niets.
+Bij een serie zet Jellyfin alle afleveringen in de lijst.
+
+Daarnaast: collecties compleet houden. Jellyfin koppelt een film aan een collectie
+via het bestandspad; na een hernoeming valt hij er stil uit (zo misten op
+30-12-2026 12 Bond-films). Per collectie bepaalt het script de TMDB-reeks waar de
+meeste leden bij horen, en voegt films uit die reeks toe die ontbreken. Er wordt
+nooit iets uit een collectie gehaald.
 
 Gebruik:
     python3 jellyfin_labels.py              # bijwerken
@@ -42,7 +53,7 @@ EXTRA_MAPPEN = {"extras", "featurettes", "behind the scenes", "deleted scenes", 
 
 # Wat de Samsung-app zelf afspeelt (mp3: alleen in oude avi's, speelt ook direct)
 TV_GELUID = {"eac3", "ac3", "aac", "mp3"}
-LABELS = {  # categorie -> (collectienaam, tag); volgorde = rangorde
+LABELS = {  # categorie -> (naam afspeellijst, tag); volgorde = rangorde
     "pi4": ("Beter op de Pi 4", "Pi4"),
     "dts": ("DTS", "DTS"),
 }
@@ -154,57 +165,136 @@ class Jellyfin:
             uit.setdefault(top, i)
         return uit
 
-    def collectie(self, naam, maken=True):
-        for c in self._req("/Items?Recursive=true&IncludeItemTypes=BoxSet")["Items"]:
-            if c["Name"] == naam:
-                return c["Id"]
+    def afspeellijst(self, naam, uid, maken=True):
+        for p in self._req(f"/Users/{uid}/Items?Recursive=true&IncludeItemTypes=Playlist")["Items"]:
+            if p["Name"] == naam:
+                return p["Id"]
         if not maken:
             return None
-        return self._req("/Collections?" + urllib.parse.urlencode({"Name": naam}), data=b"")["Id"]
+        return self._req("/Playlists", data=json.dumps(
+            {"Name": naam, "UserId": uid, "MediaType": "Video", "Ids": []}).encode())["Id"]
 
-    def leden(self, cid, uid):
-        return {i["Id"] for i in self._req(f"/Users/{uid}/Items?ParentId={cid}")["Items"]}
+    def leden(self, pid, uid):
+        """{film- of serie-id: [regel-id's in de lijst]} (afleveringen tellen bij hun serie)."""
+        uit = {}
+        for i in self._req(f"/Playlists/{pid}/Items?UserId={uid}")["Items"]:
+            uit.setdefault(i.get("SeriesId") or i["Id"], []).append(i["PlaylistItemId"])
+        return uit
 
-    def leden_wijzigen(self, cid, ids, erbij):
+    def toevoegen(self, pid, uid, ids):
         if ids:
-            self._req(f"/Collections/{cid}/Items?Ids={','.join(sorted(ids))}", data=b"",
-                      method="POST" if erbij else "DELETE")
+            self._req(f"/Playlists/{pid}/Items?Ids={','.join(sorted(ids))}&UserId={uid}", data=b"")
 
-    def tags_zetten(self, item_id, uid, tags):
+    def weghalen(self, pid, regels):
+        if regels:
+            self._req(f"/Playlists/{pid}/Items?EntryIds={','.join(regels)}", method="DELETE")
+
+    def collecties(self, uid):
+        """[(id, naam, {lid-id: TMDB-reeks})] van alle collecties."""
+        uit = []
+        for b in self._req(f"/Users/{uid}/Items?Recursive=true&IncludeItemTypes=BoxSet")["Items"]:
+            leden = self._req(f"/Users/{uid}/Items?ParentId={b['Id']}&Fields=ProviderIds")["Items"]
+            uit.append((b["Id"], b["Name"].strip(),
+                        {l["Id"]: (l.get("ProviderIds") or {}).get("TmdbCollection") for l in leden}))
+        return uit
+
+    def films_per_reeks(self):
+        """{TMDB-reeks: {film-id: naam}}."""
+        uit = {}
+        for f in self._req("/Items?Recursive=true&IncludeItemTypes=Movie&Fields=ProviderIds"
+                           "&CollapseBoxSetItems=false")["Items"]:
+            c = (f.get("ProviderIds") or {}).get("TmdbCollection")
+            if c:
+                uit.setdefault(c, {})[f["Id"]] = f["Name"]
+        return uit
+
+    def collectie_aanvullen(self, cid, ids):
+        if ids:
+            self._req(f"/Collections/{cid}/Items?Ids={','.join(sorted(ids))}", data=b"")
+
+    def item_bijwerken(self, item_id, uid, tags, naam, sorteernaam):
+        """Tags en titel zetten. Met een label gaat het naamveld op slot, zodat een
+        metadata-vernieuwing de toevoeging niet weghaalt; zonder label weer open."""
         vol = self._req(f"/Users/{uid}/Items/{item_id}")
         vol["Tags"] = tags
+        vol["Name"] = naam
+        vol["ForcedSortName"] = sorteernaam
+        slot = [v for v in vol.get("LockedFields") or [] if v != "Name"]
+        vol["LockedFields"] = slot + (["Name"] if naam != sorteernaam else [])
         self._req(f"/Items/{item_id}", data=json.dumps(vol).encode())
 
 
+TITEL_SCHEIDING = " · "
+
+
+def kale_titel(naam: str) -> str:
+    """Titel zonder " · Pi4" / " · DTS" van dit script."""
+    for _, tag in LABELS.values():
+        if naam.endswith(TITEL_SCHEIDING + tag):
+            return naam[: -len(TITEL_SCHEIDING + tag)]
+    return naam
+
+
+def gewenst(item: dict, tag: str | None) -> tuple:
+    """(tags, titel) zoals ze moeten zijn: andere tags blijven, titel krijgt het label."""
+    eigen = {t for _, t in LABELS.values()}
+    tags = [t for t in item.get("Tags") or [] if t not in eigen] + ([tag] if tag else [])
+    kaal = kale_titel(item["Name"])
+    return tags, kaal + (TITEL_SCHEIDING + tag if tag else "")
+
+
 def gelijktrekken(jf, doel: dict, dry_run=False, log=print) -> list:
-    """Collecties en tags gelijk aan doel ({titelmap: categorie}). Geeft de
+    """Afspeellijsten en tags gelijk aan doel ({titelmap: categorie}). Geeft de
     namen van nieuw gelabelde titels terug (voor de melding)."""
     uid = jf.gebruiker()
     titels = jf.titels()
     nieuw = []
     for cat, (naam, tag) in LABELS.items():
-        hoort = {titels[t]["Id"]: titels[t]["Name"] for t, c in doel.items() if c == cat and t in titels}
-        cid = jf.collectie(naam, maken=not dry_run and bool(hoort))
-        nu = jf.leden(cid, uid) if cid else set()
-        erbij, eraf = set(hoort) - nu, nu - set(hoort)
+        hoort = {titels[t]["Id"]: kale_titel(titels[t]["Name"]) for t, c in doel.items() if c == cat and t in titels}
+        pid = jf.afspeellijst(naam, uid, maken=not dry_run and bool(hoort))
+        nu = jf.leden(pid, uid) if pid else {}
+        erbij, eraf = set(hoort) - set(nu), set(nu) - set(hoort)
         for i in sorted(erbij):
             log(f"  {naam}: + {hoort[i]}")
             nieuw.append(f"{hoort[i]} ({tag})")
         for i in sorted(eraf):
             log(f"  {naam}: - {i}")
-        if not dry_run and cid:
-            jf.leden_wijzigen(cid, erbij, True)
-            jf.leden_wijzigen(cid, eraf, False)
-        # Tags: alleen deze tag van dit script, andere tags blijven staan
-        for top, item in titels.items():
-            tags = item.get("Tags") or []
-            moet = item["Id"] in hoort
-            if moet != (tag in tags):
-                nieuwe_tags = tags + [tag] if moet else [t for t in tags if t != tag]
-                if not dry_run:
-                    jf.tags_zetten(item["Id"], uid, nieuwe_tags)
-                item["Tags"] = nieuwe_tags
+        if not dry_run and pid:
+            jf.toevoegen(pid, uid, erbij)
+            jf.weghalen(pid, [r for i in eraf for r in nu[i]])
+    # Tags en titel per film/serie: " · Pi4" of " · DTS" achter de naam
+    tag_van = {titels[t]["Id"]: LABELS[c][1] for t, c in doel.items() if t in titels}
+    for item in titels.values():
+        tags, naam = gewenst(item, tag_van.get(item["Id"]))
+        if tags != (item.get("Tags") or []) or naam != item["Name"]:
+            if naam != item["Name"]:
+                log(f"  titel: {item['Name']} -> {naam}")
+            if not dry_run:
+                jf.item_bijwerken(item["Id"], uid, tags, naam, kale_titel(naam))
+            item["Tags"], item["Name"] = tags, naam
     return nieuw
+
+
+def collecties_aanvullen(jf, dry_run=False, log=print) -> list:
+    """Ontbrekende films van de eigen TMDB-reeks aan elke collectie toevoegen.
+    Geeft "Collectie: film" terug voor de melding."""
+    uid = jf.gebruiker()
+    per_reeks = jf.films_per_reeks()
+    gemeld = []
+    for cid, naam, leden in jf.collecties(uid):
+        reeksen = [r for r in leden.values() if r]
+        if not reeksen:
+            continue
+        reeks = max(set(reeksen), key=reeksen.count)
+        if reeksen.count(reeks) < 2:
+            continue  # geen duidelijke reeks (bijv. één losse film)
+        mist = {i: n for i, n in per_reeks.get(reeks, {}).items() if i not in leden}
+        for i, n in sorted(mist.items(), key=lambda x: x[1]):
+            log(f"  collectie {naam}: + {n}")
+            gemeld.append(f"{naam}: {n}")
+        if mist and not dry_run:
+            jf.collectie_aanvullen(cid, set(mist))
+    return gemeld
 
 
 def bijwerken(dry_run=False, log=print) -> list:
@@ -226,7 +316,8 @@ def bijwerken(dry_run=False, log=print) -> list:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cache, f)
         os.replace(tmp, STATE_FILE)
-    return gelijktrekken(Jellyfin(sleutel), doel, dry_run, log)
+    jf = Jellyfin(sleutel)
+    return gelijktrekken(jf, doel, dry_run, log) + collecties_aanvullen(jf, dry_run, log)
 
 
 if __name__ == "__main__":

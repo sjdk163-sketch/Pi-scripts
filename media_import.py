@@ -824,7 +824,7 @@ def telegram(resultaat):
         delen.append("🎧 Geen tv-spoor (alleen DTS/TrueHD), kijken via de Pi 4: "
                      + ", ".join(resultaat["audio_pi4"]))
     if resultaat.get("labels"):
-        delen.append("🎧 In collectie gezet (Pi4 = beter op de Pi 4, DTS = iets beter): "
+        delen.append("🎧 Jellyfin bijgewerkt (afspeellijst Pi4/DTS, collecties aangevuld): "
                      + ", ".join(resultaat["labels"]))
     nl = resultaat.get("nl") or {}
     for status, kop in (("vertaald", "🇳🇱 NL-ondertitel vertaald (Claude)"),
@@ -989,7 +989,7 @@ def main():
         for pad in resultaat["geimporteerd"]:
             state.setdefault("inhalen", {})[pad] = vandaag
         bewaar_state(state)
-    # Collecties "Beter op de Pi 4" / "DTS" bijwerken (wat Jellyfin nog niet kent: volgende nacht)
+    # Afspeellijsten "Beter op de Pi 4" / "DTS" bijwerken (wat Jellyfin nog niet kent: volgende nacht)
     try:
         resultaat["labels"] = [] if DRY_RUN else jellyfin_labels.bijwerken(log=lambda t: log(t))
     except Exception as e:

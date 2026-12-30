@@ -61,6 +61,7 @@ class NepJellyfin:
                       "/F/Oud": {"Id": "o", "Name": "Oud", "Tags": ["DTS"]}}
         self.colls = {"DTS": {"o"}}
         self.tags = {}
+        self.namen = {}
 
     def gebruiker(self):
         return "u"
@@ -68,19 +69,23 @@ class NepJellyfin:
     def titels(self):
         return self.items
 
-    def collectie(self, naam, maken=True):
+    def afspeellijst(self, naam, uid, maken=True):
         if naam not in self.colls and maken:
             self.colls[naam] = set()
         return naam if naam in self.colls else None
 
-    def leden(self, cid, uid):
-        return set(self.colls[cid])
+    def leden(self, pid, uid):
+        return {i: [f"regel-{i}"] for i in self.colls[pid]}
 
-    def leden_wijzigen(self, cid, ids, erbij):
-        self.colls[cid] = self.colls[cid] | set(ids) if erbij else self.colls[cid] - set(ids)
+    def toevoegen(self, pid, uid, ids):
+        self.colls[pid] |= set(ids)
 
-    def tags_zetten(self, item_id, uid, tags):
+    def weghalen(self, pid, regels):
+        self.colls[pid] -= {r.removeprefix("regel-") for r in regels}
+
+    def item_bijwerken(self, item_id, uid, tags, naam, sorteernaam):
         self.tags[item_id] = tags
+        self.namen[item_id] = (naam, sorteernaam)
 
 
 def test_gelijktrekken():
@@ -91,9 +96,49 @@ def test_gelijktrekken():
     assert jf.tags["d"] == ["Sci-Fi", "Pi4"]             # bestaande tag blijft
     assert jf.tags["o"] == []                            # DTS-tag weg
     assert sorted(nieuw) == ["Dune (Pi4)", "Skyfall (DTS)"]
+    assert jf.namen["d"] == ("Dune · Pi4", "Dune")
+    assert jf.namen["s"] == ("Skyfall · DTS", "Skyfall")
+    assert jf.namen["o"] == ("Oud", "Oud")
+
+
+def test_titel_wisselt_en_verdwijnt():
+    jf = NepJellyfin()
+    jf.items["/F/Dune"]["Name"] = "Dune · DTS"
+    jf.items["/F/Dune"]["Tags"] = ["DTS"]
+    jl.gelijktrekken(jf, {"/F/Dune": "pi4"}, log=lambda t: None)
+    assert jf.namen["d"] == ("Dune · Pi4", "Dune") and jf.tags["d"] == ["Pi4"]
+    jl.gelijktrekken(jf, {}, log=lambda t: None)
+    assert jf.namen["d"] == ("Dune", "Dune") and jf.tags["d"] == []
 
 
 def test_dry_run_wijzigt_niets():
     jf = NepJellyfin()
     jl.gelijktrekken(jf, {"/F/Dune": "pi4"}, dry_run=True, log=lambda t: None)
     assert "Beter op de Pi 4" not in jf.colls and jf.tags == {}
+
+
+class NepCollecties(NepJellyfin):
+    def __init__(self):
+        super().__init__()
+        self.bond = {"b1": "645", "b2": "645"}
+        self.losse = {"x": None}
+        self.toegevoegd = {}
+
+    def collecties(self, uid):
+        return [("bond", "James Bond Collection", self.bond), ("eigen", "Favorieten", self.losse)]
+
+    def films_per_reeks(self):
+        return {"645": {"b1": "Dr. No", "b2": "Goldfinger", "b3": "Skyfall"}, "10": {"s1": "Star Wars"}}
+
+    def collectie_aanvullen(self, cid, ids):
+        self.toegevoegd[cid] = set(ids)
+
+
+def test_collectie_aanvullen():
+    jf = NepCollecties()
+    gemeld = jl.collecties_aanvullen(jf, log=lambda t: None)
+    assert jf.toegevoegd == {"bond": {"b3"}}          # alleen de ontbrekende Bond-film
+    assert gemeld == ["James Bond Collection: Skyfall"]
+    jf2 = NepCollecties()
+    jl.collecties_aanvullen(jf2, dry_run=True, log=lambda t: None)
+    assert jf2.toegevoegd == {}
