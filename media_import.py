@@ -66,6 +66,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audio_standaard as audio_std  # noqa: E402
 import dts_cue_naar_flac as wavconv  # noqa: E402
 import ondertitels_nl  # noqa: E402
+import jellyfin_labels  # noqa: E402
 from fix_audio import DEFAULT_LANGS, iter_video_files  # noqa: E402
 
 QBT_URL = "http://192.168.1.151:8090"
@@ -822,6 +823,9 @@ def telegram(resultaat):
     if resultaat.get("audio_pi4"):
         delen.append("🎧 Geen tv-spoor (alleen DTS/TrueHD), kijken via de Pi 4: "
                      + ", ".join(resultaat["audio_pi4"]))
+    if resultaat.get("labels"):
+        delen.append("🎧 In collectie gezet (Pi4 = beter op de Pi 4, DTS = iets beter): "
+                     + ", ".join(resultaat["labels"]))
     nl = resultaat.get("nl") or {}
     for status, kop in (("vertaald", "🇳🇱 NL-ondertitel vertaald (Claude)"),
                         ("vervangen", "🇳🇱 NL paste niet bij deze versie, vervangen door vertaling"),
@@ -985,6 +989,11 @@ def main():
         for pad in resultaat["geimporteerd"]:
             state.setdefault("inhalen", {})[pad] = vandaag
         bewaar_state(state)
+    # Collecties "Beter op de Pi 4" / "DTS" bijwerken (wat Jellyfin nog niet kent: volgende nacht)
+    try:
+        resultaat["labels"] = [] if DRY_RUN else jellyfin_labels.bijwerken(log=lambda t: log(t))
+    except Exception as e:
+        log(f"Pi 4-labels mislukt: {e}")
     nl_gewijzigd = any(resultaat["nl"].get(k) for k in ("vertaald", "vervangen", "gecorrigeerd"))
     if resultaat["films"] or resultaat["series"] or resultaat["muziek"] or nl_gewijzigd:
         jellyfin_scan()
