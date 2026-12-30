@@ -6,7 +6,9 @@ Per video (aangeroepen vanuit media_import.py na de import):
 
 1. Referentie: de Engelse ondertitel die met de release meekwam. Eerst een
    ingebakken tekstspoor (subrip/ass in de mkv), anders een los .en/.eng-
-   bestand. Beeldondertitels (PGS/VobSub) zijn geen tekst en tellen niet.
+   bestand. Is er alleen een Engelse DVD-ondertitel (VobSub, plaatjes), dan
+   leest vobsub_ocr.py die met tesseract en komt hij als .en.srt naast de
+   video. PGS (Blu-ray) wordt nog niet gelezen.
 2. Is er een Nederlandse .srt, dan wordt de timing vergeleken met de Engelse:
    een tijdlijn met "er staat tekst" per 0,1 s, kruiscorrelatie voor de beste
    verschuiving, ook bij omrekenen tussen 23,976/24/25 fps. Loopt de NL vast
@@ -35,6 +37,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+import vobsub_ocr
+
 CLAUDE = "/home/pi/.npm-global/bin/claude"
 FFSUBSYNC = "/home/pi/scripts/venv-ffsubsync/bin/ffsubsync"
 FFSUBSYNC_TIMEOUT_S = 900
@@ -46,6 +50,7 @@ BACKUP_MAP = "/media/HDD/BTDownload/_ondertitels_backup"
 EN_CODES = {"en", "eng"}
 NL_CODES = {"nl", "nld", "dut"}
 TEKST_CODECS = {"subrip", "ass", "ssa", "mov_text", "webvtt", "text"}
+BEELD_CODECS = {"dvd_subtitle"}   # plaatjes; via OCR (vobsub_ocr.py) naar tekst
 
 RESOLUTIE_S = 0.1
 MAX_VERSCHUIVING_S = 120
@@ -168,6 +173,30 @@ def ingebakken_en(video: str, doel: str) -> bool:
                 return True
         except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             continue
+    return False
+
+
+def ocr_en(video: str, doel: str) -> bool:
+    """Engelse DVD-ondertitel (plaatjes) met OCR naar doel (.srt). True als gelukt.
+    Alleen als laatste redmiddel: duurt ongeveer een minuut per aflevering."""
+    if not vobsub_ocr.beschikbaar():
+        return False
+    try:
+        r = subprocess.run([FFPROBE, "-v", "quiet", "-select_streams", "s", "-show_entries",
+                            "stream=index,codec_name:stream_tags=language:stream_disposition=forced",
+                            "-of", "json", video], capture_output=True, text=True, timeout=60)
+        sporen = json.loads(r.stdout or "{}").get("streams", [])
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+    for s in sporen:
+        if (s.get("codec_name") in BEELD_CODECS
+                and (s.get("tags") or {}).get("language", "").lower() in EN_CODES
+                and not (s.get("disposition") or {}).get("forced")):
+            try:
+                if vobsub_ocr.ocr_naar_srt(video, s["index"], doel) >= 20:
+                    return True
+            except (OSError, subprocess.SubprocessError, ValueError):
+                continue
     return False
 
 
@@ -363,6 +392,13 @@ def verwerk(video: str, uitvoeren: bool = False, vertalen: bool = True, claude=_
                 a = audio_sync(video, en_pad)
                 en_pad = os.path.join(tmp, "en_audio.srt")
                 schrijf_srt(en_pad, a["cues"])
+        elif ocr_en(video, en_pad):
+            # Alleen een Engelse DVD-ondertitel (plaatjes): via OCR naar tekst. Als
+            # losse .en.srt bewaren, zodat Jellyfin hem als tekst toont en de OCR
+            # maar één keer nodig is.
+            bron = "Engelse DVD-ondertitel (OCR)"
+            if uitvoeren:
+                shutil.copyfile(en_pad, os.path.join(os.path.dirname(video), titel + ".en.srt"))
         elif subs["nl"]:
             # Alleen NL: die tegen het geluid leggen
             noot = corrigeer_op_geluid(video, subs["nl"][0], uitvoeren)
