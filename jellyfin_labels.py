@@ -21,6 +21,9 @@ de Samsung-app) verdwijnt een film in een collectie uit de filmlijst, en een
 collectie krijgt het jaar van de oudste film. Een afspeellijst verbergt niets.
 Bij een serie zet Jellyfin alle afleveringen in de lijst.
 
+Titels met een Atmos-spoor krijgen het genre "Atmos" (genreveld op slot), ook
+als de tv het zelf kan (E-AC-3 Atmos): zo vind je ze via Genres in de app.
+
 Daarnaast: collecties compleet houden. Jellyfin koppelt een film aan een collectie
 via het bestandspad; na een hernoeming valt hij er stil uit (zo misten op
 30-12-2026 12 Bond-films). Per collectie bepaalt het script de TMDB-reeks waar de
@@ -76,6 +79,14 @@ def categorie(sporen) -> str | None:
     return None
 
 
+GENRE_ATMOS = "Atmos"
+
+
+def heeft_atmos(sporen) -> bool:
+    """Een Atmos-spoor (E-AC-3 JOC, TrueHD Atmos of DTS:X), geen commentaar."""
+    return any(is_atmos(s) and not is_commentaar(s) for s in sporen or [])
+
+
 def beste(categorieen) -> str | None:
     """Hoogste categorie van een film/serie (pi4 > dts > None)."""
     for c in LABELS:
@@ -117,8 +128,9 @@ def videos():
                         yield top, os.path.join(d, f)
 
 
-def indeling(cache: dict, probe=audiosporen) -> dict:
-    """{titelmap: categorie} voor titels met een label. Werkt de cache bij."""
+def indeling(cache: dict, probe=audiosporen, atmos: set | None = None) -> dict:
+    """{titelmap: categorie} voor titels met een label. Werkt de cache bij.
+    Titelmappen met een Atmos-spoor komen in `atmos` (als die is meegegeven)."""
     per_titel, gezien = {}, set()
     for top, pad in videos():
         gezien.add(pad)
@@ -128,12 +140,15 @@ def indeling(cache: dict, probe=audiosporen) -> dict:
             continue
         sleutel = [st.st_size, int(st.st_mtime)]
         oud = cache.get(pad)
-        if oud and oud[:2] == sleutel:
-            cat = oud[2]
+        if oud and oud[:2] == sleutel and len(oud) >= 4:
+            cat, met_atmos = oud[2], oud[3]
         else:
-            cat = categorie(probe(pad))
-            cache[pad] = sleutel + [cat]
+            sporen = probe(pad)
+            cat, met_atmos = categorie(sporen), heeft_atmos(sporen)
+            cache[pad] = sleutel + [cat, met_atmos]
         per_titel.setdefault(top, set()).add(cat)
+        if met_atmos and atmos is not None:
+            atmos.add(top)
     for pad in set(cache) - gezien:
         cache.pop(pad)
     return {top: c for top, cs in per_titel.items() if (c := beste(cs))}
@@ -157,7 +172,7 @@ class Jellyfin:
     def titels(self):
         """{titelmap: item} voor films en series."""
         items = self._req("/Items?Recursive=true&IncludeItemTypes=Movie,Series"
-                          "&Fields=Path,Tags&CollapseBoxSetItems=false")["Items"]
+                          "&Fields=Path,Tags,Genres&CollapseBoxSetItems=false")["Items"]
         uit = {}
         for i in items:
             p = i.get("Path") or ""
@@ -212,15 +227,17 @@ class Jellyfin:
         if ids:
             self._req(f"/Collections/{cid}/Items?Ids={','.join(sorted(ids))}", data=b"")
 
-    def item_bijwerken(self, item_id, uid, tags, naam, sorteernaam):
-        """Tags en titel zetten. Met een label gaat het naamveld op slot, zodat een
-        metadata-vernieuwing de toevoeging niet weghaalt; zonder label weer open."""
+    def item_bijwerken(self, item_id, uid, tags, naam, sorteernaam, genres):
+        """Tags, titel en genres zetten. Met een label gaat het naamveld op slot (en
+        met Atmos het genreveld), zodat een metadata-vernieuwing het niet weghaalt."""
         vol = self._req(f"/Users/{uid}/Items/{item_id}")
         vol["Tags"] = tags
         vol["Name"] = naam
         vol["ForcedSortName"] = sorteernaam
-        slot = [v for v in vol.get("LockedFields") or [] if v != "Name"]
-        vol["LockedFields"] = slot + (["Name"] if naam != sorteernaam else [])
+        vol["Genres"] = genres
+        slot = [v for v in vol.get("LockedFields") or [] if v not in ("Name", "Genres")]
+        vol["LockedFields"] = (slot + (["Name"] if naam != sorteernaam else [])
+                               + (["Genres"] if GENRE_ATMOS in genres else []))
         self._req(f"/Items/{item_id}", data=json.dumps(vol).encode())
 
 
@@ -243,7 +260,7 @@ def gewenst(item: dict, tag: str | None) -> tuple:
     return tags, kaal + (TITEL_SCHEIDING + tag if tag else "")
 
 
-def gelijktrekken(jf, doel: dict, dry_run=False, log=print) -> list:
+def gelijktrekken(jf, doel: dict, dry_run=False, log=print, atmos=frozenset()) -> list:
     """Afspeellijsten en tags gelijk aan doel ({titelmap: categorie}). Geeft de
     namen van nieuw gelabelde titels terug (voor de melding)."""
     uid = jf.gebruiker()
@@ -264,14 +281,20 @@ def gelijktrekken(jf, doel: dict, dry_run=False, log=print) -> list:
             jf.weghalen(pid, [r for i in eraf for r in nu[i]])
     # Tags en titel per film/serie: " · Pi4" of " · DTS" achter de naam
     tag_van = {titels[t]["Id"]: LABELS[c][1] for t, c in doel.items() if t in titels}
+    atmos_ids = {titels[t]["Id"] for t in atmos if t in titels}
     for item in titels.values():
         tags, naam = gewenst(item, tag_van.get(item["Id"]))
-        if tags != (item.get("Tags") or []) or naam != item["Name"]:
+        oude_genres = item.get("Genres") or []
+        genres = ([g for g in oude_genres if g != GENRE_ATMOS]
+                  + ([GENRE_ATMOS] if item["Id"] in atmos_ids else []))
+        if tags != (item.get("Tags") or []) or naam != item["Name"] or genres != oude_genres:
             if naam != item["Name"]:
                 log(f"  titel: {item['Name']} -> {naam}")
+            if (GENRE_ATMOS in genres) != (GENRE_ATMOS in oude_genres):
+                log(f"  genre Atmos: {'+' if GENRE_ATMOS in genres else '-'} {kale_titel(naam)}")
             if not dry_run:
-                jf.item_bijwerken(item["Id"], uid, tags, naam, kale_titel(naam))
-            item["Tags"], item["Name"] = tags, naam
+                jf.item_bijwerken(item["Id"], uid, tags, naam, kale_titel(naam), genres)
+            item["Tags"], item["Name"], item["Genres"] = tags, naam, genres
     return nieuw
 
 
@@ -310,14 +333,15 @@ def bijwerken(dry_run=False, log=print) -> list:
             cache = json.load(f)
     except (OSError, ValueError):
         cache = {}
-    doel = indeling(cache)
+    atmos = set()
+    doel = indeling(cache, atmos=atmos)
     if not dry_run:
         tmp = STATE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cache, f)
         os.replace(tmp, STATE_FILE)
     jf = Jellyfin(sleutel)
-    return gelijktrekken(jf, doel, dry_run, log) + collecties_aanvullen(jf, dry_run, log)
+    return gelijktrekken(jf, doel, dry_run, log, atmos) + collecties_aanvullen(jf, dry_run, log)
 
 
 if __name__ == "__main__":

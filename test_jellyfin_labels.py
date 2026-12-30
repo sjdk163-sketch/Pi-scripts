@@ -62,6 +62,7 @@ class NepJellyfin:
         self.colls = {"DTS": {"o"}}
         self.tags = {}
         self.namen = {}
+        self.genres = {}
 
     def gebruiker(self):
         return "u"
@@ -83,8 +84,9 @@ class NepJellyfin:
     def weghalen(self, pid, regels):
         self.colls[pid] -= {r.removeprefix("regel-") for r in regels}
 
-    def item_bijwerken(self, item_id, uid, tags, naam, sorteernaam):
+    def item_bijwerken(self, item_id, uid, tags, naam, sorteernaam, genres):
         self.tags[item_id] = tags
+        self.genres[item_id] = genres
         self.namen[item_id] = (naam, sorteernaam)
 
 
@@ -142,3 +144,14 @@ def test_collectie_aanvullen():
     jf2 = NepCollecties()
     jl.collecties_aanvullen(jf2, dry_run=True, log=lambda t: None)
     assert jf2.toegevoegd == {}
+
+
+def test_atmos_genre():
+    assert jl.heeft_atmos([a("eac3", "Dolby Digital Plus + Dolby Atmos")])
+    assert not jl.heeft_atmos([a("eac3", "Dolby Digital Plus")])
+    jf = NepJellyfin()
+    jf.items["/F/Skyfall"]["Genres"] = ["Actie", "Atmos"]
+    jf.items["/F/Dune"]["Genres"] = ["Sci-Fi"]
+    jl.gelijktrekken(jf, {}, log=lambda t: None, atmos={"/F/Dune"})
+    assert jf.genres["d"] == ["Sci-Fi", "Atmos"]
+    assert jf.genres["s"] == ["Actie"]                  # Atmos weg, rest blijft

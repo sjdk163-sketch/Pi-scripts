@@ -173,6 +173,21 @@ def herken(video, bron):
     return g
 
 
+# Series waarvan de release per seizoen een andere naam draagt dan de serie zelf.
+# HBO's Harry Potter: elk seizoen heet naar het boek ("Harry.Potter.and.the.
+# Philosophers.Stone.S01E01"); de serie heet bij TMDB "Harry Potter" (2026).
+SERIE_ALIAS = [
+    (re.compile(r"(?i)^harry potter and the\b"), "Harry Potter (2026)"),
+]
+
+
+def serie_alias(titel):
+    for patroon, naam in SERIE_ALIAS:
+        if patroon.search(titel):
+            return naam
+    return titel
+
+
 def bestaande_serie(titel):
     doel = norm(titel)
     for d in os.listdir(SERIES):
@@ -183,6 +198,7 @@ def bestaande_serie(titel):
 
 
 def serie_doelmap(titel, seizoen):
+    titel = serie_alias(titel)
     bestaand = bestaande_serie(titel)
     if bestaand:
         inhoud = os.listdir(bestaand)
