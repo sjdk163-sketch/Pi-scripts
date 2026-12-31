@@ -155,3 +155,11 @@ def test_atmos_genre():
     jl.gelijktrekken(jf, {}, log=lambda t: None, atmos={"/F/Dune"})
     assert jf.genres["d"] == ["Sci-Fi", "Atmos"]
     assert jf.genres["s"] == ["Actie"]                  # Atmos weg, rest blijft
+
+
+def test_genres_nl():
+    assert jl.genres_nl(["Action", "Actie", "Drama", "Science Fiction"]) == ["Actie", "Drama", "Sciencefiction"]
+    jf = NepJellyfin()
+    jf.items["/F/Skyfall"]["Genres"] = ["Adventure", "Action", "Thriller"]
+    jl.gelijktrekken(jf, {}, log=lambda t: None)
+    assert jf.genres["s"] == ["Avontuur", "Actie", "Thriller"]

@@ -24,6 +24,9 @@ Bij een serie zet Jellyfin alle afleveringen in de lijst.
 Titels met een Atmos-spoor krijgen het genre "Atmos" (genreveld op slot), ook
 als de tv het zelf kan (E-AC-3 Atmos): zo vind je ze via Genres in de app.
 
+Engelse genrenamen worden naar het Nederlands vertaald (GENRE_NL), zodat elk
+genre maar één keer in de lijst staat.
+
 Daarnaast: collecties compleet houden. Jellyfin koppelt een film aan een collectie
 via het bestandspad; na een hernoeming valt hij er stil uit (zo misten op
 30-12-2026 12 Bond-films). Per collectie bepaalt het script de TMDB-reeks waar de
@@ -80,6 +83,29 @@ def categorie(sporen) -> str | None:
 
 
 GENRE_ATMOS = "Atmos"
+
+# Engelse genres (opgehaald toen Jellyfin nog op Engels stond) -> de Nederlandse
+# namen die TMDB zelf gebruikt. Alleen de genres: een volledige metadata-
+# vernieuwing zou ook titels vertalen ("The Lion King" -> "De Leeuwenkoning").
+GENRE_NL = {
+    "Action": "Actie", "Adventure": "Avontuur", "Animation": "Animatie",
+    "Comedy": "Komedie", "Crime": "Misdaad", "Documentary": "Documentaire",
+    "Family": "Familie", "Fantasy": "Fantasie", "History": "Historisch",
+    "Music": "Muziek", "Mystery": "Mysterie", "Romance": "Romantiek",
+    "Science Fiction": "Sciencefiction", "War": "Oorlog", "TV Movie": "TV Film",
+    # Seriegenres "Action & Adventure", "Sci-Fi & Fantasy" en "War & Politics"
+    # heten bij TMDB ook in het Nederlands zo: niet vertalen.
+}
+
+
+def genres_nl(genres) -> list:
+    """Genres vertaald naar het Nederlands, zonder dubbele, volgorde behouden."""
+    uit = []
+    for g in genres or []:
+        g = GENRE_NL.get(g, g)
+        if g not in uit:
+            uit.append(g)
+    return uit
 
 
 def heeft_atmos(sporen) -> bool:
@@ -285,11 +311,13 @@ def gelijktrekken(jf, doel: dict, dry_run=False, log=print, atmos=frozenset()) -
     for item in titels.values():
         tags, naam = gewenst(item, tag_van.get(item["Id"]))
         oude_genres = item.get("Genres") or []
-        genres = ([g for g in oude_genres if g != GENRE_ATMOS]
+        genres = ([g for g in genres_nl(oude_genres) if g != GENRE_ATMOS]
                   + ([GENRE_ATMOS] if item["Id"] in atmos_ids else []))
         if tags != (item.get("Tags") or []) or naam != item["Name"] or genres != oude_genres:
             if naam != item["Name"]:
                 log(f"  titel: {item['Name']} -> {naam}")
+            if genres_nl(oude_genres) != oude_genres:
+                log(f"  genres NL: {kale_titel(naam)}")
             if (GENRE_ATMOS in genres) != (GENRE_ATMOS in oude_genres):
                 log(f"  genre Atmos: {'+' if GENRE_ATMOS in genres else '-'} {kale_titel(naam)}")
             if not dry_run:
