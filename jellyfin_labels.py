@@ -6,8 +6,9 @@ Samsung-app, als afspeellijst en tag in Jellyfin.
 - "Beter op de Pi 4" (tag Pi4): een lossless- of Atmos-spoor dat de tv niet zelf
   kan afspelen (TrueHD, DTS-HD MA, DTS:X, FLAC/PCM). De Pi 4 stuurt het origineel
   naar de Denon; de Samsung krijgt een omgezette AAC- of het AC-3-spoor.
-- "DTS" (tag DTS): geen spoor dat de tv zelf afspeelt, alleen gewone DTS. De
-  Samsung krijgt dan AAC 5.1 (640 kbps): iets minder, maar wel surround.
+- "DTS" (tag DTS): een gewoon DTS-spoor. Ook als er daarnaast een spoor is dat
+  de tv zelf afspeelt (AC-3, AAC): het gaat om de beste kwaliteit, en die geeft
+  de Pi 4 met DTS naar de Denon. Alleen een E-AC-3 Atmos-spoor (tv) gaat voor.
 
 Per film (map in Films) of serie (map in Series) telt het beste bestand: één
 aflevering met lossless maakt de hele serie "Pi4". ffprobe-uitkomsten worden per
@@ -77,7 +78,7 @@ def categorie(sporen) -> str | None:
         if (codec in LOSSLESS or codec.startswith("pcm_") or is_atmos(s)
                 or (codec == "dts" and "ma" in profiel)):
             return "pi4"
-    if "dts" in codecs and not codecs & TV_GELUID:
+    if "dts" in codecs and not any(is_atmos(s) for s in sporen):
         return "dts"
     return None
 

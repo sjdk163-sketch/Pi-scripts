@@ -95,3 +95,15 @@ def test_alleen_ontbrekende_talen_zoeken(tmp_path, monkeypatch):
     assert gezocht == []
     assert sorted(os.listdir(doel)) == ["Oceans Eleven (2001).eng.srt", "Oceans Eleven (2001).mp4",
                                         "Oceans Eleven (2001).nld.srt"]
+
+
+def test_jaartal_als_seizoen_is_film():
+    naam = "The.Empire.Strikes.Back.1980.D+80.v2.3.2160p.UHD.BluRay.x265.HEVC.DTS-SARTRE"
+    doel, soort, label = m.doel_voor(f"/x/{naam}/{naam}.mkv", f"/x/{naam}")
+    assert soort == "film"
+    assert doel.endswith("The Empire Strikes Back (1980)/The Empire Strikes Back (1980).mkv")
+
+
+def test_echte_jaarseizoen_blijft_serie():
+    doel, soort, _ = m.doel_voor("/x/Show.S2023E05.1080p.mkv", "/x/Show.S2023E05.1080p.mkv")
+    assert soort == "serie"

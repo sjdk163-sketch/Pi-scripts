@@ -19,7 +19,9 @@ def test_categorie():
     assert jl.categorie([a("ac3"), a("dts", "DTS-HD MA"), a("truehd")]) == "pi4"  # Dune
     assert jl.categorie([a("eac3", "Dolby Digital Plus + Dolby Atmos")]) is None  # tv kan dit zelf
     assert jl.categorie([a("dts", "DTS")]) == "dts"
-    assert jl.categorie([a("ac3"), a("dts", "DTS")]) is None                   # tv-spoor aanwezig
+    assert jl.categorie([a("ac3"), a("dts", "DTS")]) == "dts"                  # DTS gaat voor kwaliteit
+    assert jl.categorie([a("eac3", "Dolby Digital Plus + Dolby Atmos"), a("dts", "DTS")]) is None  # Atmos gaat voor
+    assert jl.categorie([a("ac3"), a("dts", "DTS", titel="Commentary")]) is None  # DTS-commentaar telt niet
     assert jl.categorie([a("mp3")]) is None                                     # oude avi
     assert jl.categorie([a("aac"), a("truehd", titel="Commentary")]) is None   # commentaar telt niet
     assert jl.categorie(None) is None                                           # kapot/geen beeld

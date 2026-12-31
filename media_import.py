@@ -218,6 +218,14 @@ def doel_voor(video, bron):
     titel = g.get("title")
     if not titel:
         return None, "titel niet herkend", None
+    # guessit leest een jaartal plus getal ("Film.1980.D+80") als seizoen 1980
+    # aflevering 80. Een "seizoen" van 1900+ zonder echte SxxEyy in de naam is
+    # een film.
+    seizoen_g = g.get("season")
+    if (g.get("type") == "episode" and isinstance(seizoen_g, int) and seizoen_g >= 1900
+            and not re.search(r"(?i)\bS\d{1,4}[ ._-]?E\d{1,3}", os.path.basename(video) + " " + bron)):
+        g["type"] = "movie"
+        g.setdefault("year", seizoen_g)
     if g.get("country") and g.get("type") == "episode":
         titel = f"{titel} ({g['country'].alpha2})"
     if g.get("type") == "episode":
