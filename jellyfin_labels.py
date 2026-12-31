@@ -257,12 +257,15 @@ class Jellyfin:
         """Tags, titel en genres zetten. Met een label gaat het naamveld op slot (en
         met Atmos het genreveld), zodat een metadata-vernieuwing het niet weghaalt."""
         vol = self._req(f"/Users/{uid}/Items/{item_id}")
+        # Een met de hand vastgezette naam (zonder label-achtervoegsel) blijft op slot
+        handmatig = ("Name" in (vol.get("LockedFields") or [])
+                     and TITEL_SCHEIDING not in vol.get("Name", ""))
         vol["Tags"] = tags
         vol["Name"] = naam
         vol["ForcedSortName"] = sorteernaam
         vol["Genres"] = genres
         slot = [v for v in vol.get("LockedFields") or [] if v not in ("Name", "Genres")]
-        vol["LockedFields"] = (slot + (["Name"] if naam != sorteernaam else [])
+        vol["LockedFields"] = (slot + (["Name"] if naam != sorteernaam or handmatig else [])
                                + (["Genres"] if GENRE_ATMOS in genres else []))
         self._req(f"/Items/{item_id}", data=json.dumps(vol).encode())
 

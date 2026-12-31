@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 
@@ -163,3 +164,20 @@ def test_genres_nl():
     jf.items["/F/Skyfall"]["Genres"] = ["Adventure", "Action", "Thriller"]
     jl.gelijktrekken(jf, {}, log=lambda t: None)
     assert jf.genres["s"] == ["Avontuur", "Actie", "Thriller"]
+
+
+def test_handmatig_naamslot_blijft():
+    class Nep(jl.Jellyfin):
+        def __init__(self, item):
+            self.item, self.gepost = item, None
+        def _req(self, pad, data=None, method=None):
+            if data is None:
+                return dict(self.item)
+            self.gepost = json.loads(data)
+    hand = Nep({"Name": "Keeping Up Appearances", "LockedFields": ["Name"]})
+    hand.item_bijwerken("x", "u", [], "Keeping Up Appearances", "Keeping Up Appearances", ["Komedie"])
+    assert hand.gepost["LockedFields"] == ["Name"]
+    # label eraf: het slot van het label gaat wel los
+    label = Nep({"Name": "Dune · Pi4", "LockedFields": ["Name"]})
+    label.item_bijwerken("x", "u", [], "Dune", "Dune", [])
+    assert label.gepost["LockedFields"] == []
