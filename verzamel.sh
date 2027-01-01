@@ -11,7 +11,7 @@ kopie /usr/local/bin/backup-melding.sh /usr/local/bin/backup-offsite.sh /usr/loc
       /usr/local/bin/backup-systeem.sh /usr/local/bin/backup-webshop.sh /usr/local/bin/rsync-backup.sh
 H=/home/pi
 kopie $H/na-reboot-check.sh $H/ssd-slijtage.sh $H/Delete_Foscam_14days.sh $H/set-foscam-ftp.py $H/install-jellyfin.py
-kopie $H/Denon_Control/app.py $H/Denon_Control/denon_client.py $H/Denon_Control/Denon_Control.service $H/Denon_Control/README.md $H/Denon_Control/templates/*
+kopie $H/Denon_Control/app.py $H/Denon_Control/denon_client.py $H/Denon_Control/denon_gebruik.py $H/Denon_Control/test_denon_gebruik.py $H/Denon_Control/Denon_Control.service $H/Denon_Control/README.md $H/Denon_Control/templates/*
 kopie $H/Onkyo_Control/app.py $H/Onkyo_Control/eiscp_client.py $H/Onkyo_Control/README.md $H/Onkyo_Control/templates/*
 kopie $H/ewelink/ewelink_lezer.py $H/ewelink/ewelink_sleutels.py $H/ewelink/_regions.py
 kopie $H/immich-takeout/takeout_koppel.py

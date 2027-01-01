@@ -20,6 +20,7 @@ from typing import Optional
 import requests
 from flask import Flask, jsonify, render_template, request
 
+import denon_gebruik
 from denon_client import DenonError, DenonTelnet, last_with_prefix
 
 RECEIVER_HOST = os.environ.get("DENON_HOST", "192.168.1.7")
@@ -300,6 +301,11 @@ def basis():
     return jsonify(out)
 
 
+@app.route("/api/gebruik")
+def gebruik():
+    return jsonify(denon_gebruik.overzicht())
+
+
 def _dz(params: dict) -> bool:
     try:
         r = requests.get(DOMOTICZ_URL, params={"type": "command", **params}, timeout=5)
@@ -318,6 +324,10 @@ def _domoticz_sync():
             log.debug("Denon-sync: %s", exc)
             st = None
         if st and st["power"] is not None:
+            try:
+                denon_gebruik.waarneming(st["power"], st["input_name"] or st["input"])
+            except Exception as exc:  # gebruikslog mag de Domoticz-sync niet stoppen
+                log.warning("Denon-gebruik niet bijgewerkt: %s", exc)
             # udevice wijzigt alleen de stand; de On/Off-acties (denon.sh) worden niet uitgevoerd
             if st["power"] != laatst.get("power"):
                 if _dz({"param": "udevice", "idx": DZ_POWER_IDX,

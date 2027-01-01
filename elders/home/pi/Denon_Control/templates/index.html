@@ -51,6 +51,20 @@
     padding: 9px 10px; font-size: 0.9rem; width: 180px;
   }
   #err { color: #ff9a9a; font-size: 0.85rem; margin-bottom: 10px; display: none; }
+  .gebruik { background: #1a1a1a; border: 1px solid #333; border-radius: 10px; padding: 14px; margin-bottom: 24px; }
+  .gebruik h2 { font-size: 0.95rem; color: #aaa; margin: 0 0 10px; font-weight: normal; }
+  .gtegels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+  .gtegel .stat-value { font-size: 1.15rem; }
+  .gtegel .gsub { font-size: 0.75rem; color: #888; }
+  .gbalken { display: flex; align-items: flex-end; gap: 3px; height: 70px; margin: 6px 0 2px; }
+  .gbalk { flex: 1; background: #2a6; border-radius: 2px 2px 0 0; min-height: 1px; opacity: 0.85; }
+  .gbalk.leeg { background: #333; }
+  .gdagen { display: flex; gap: 3px; font-size: 0.6rem; color: #666; }
+  .gdagen span { flex: 1; text-align: center; }
+  .gtabel { width: 100%; border-collapse: collapse; font-size: 0.82rem; margin-top: 4px; }
+  .gtabel td { padding: 3px 4px; border-bottom: 1px solid #262626; font-variant-numeric: tabular-nums; }
+  .gtabel td.r { text-align: right; color: #bbb; }
+  details.gmeer summary { cursor: pointer; color: #888; font-size: 0.82rem; margin-top: 10px; }
   #log { font-size: 0.78rem; color: #666; margin-top: 20px; white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
 </style>
 </head>
@@ -64,6 +78,21 @@
 
   <div id="err"></div>
   <div class="statusgrid" id="statusgrid">Status laden...</div>
+
+  <div class="gebruik" id="gebruik">
+    <h2>Gebruik</h2>
+    <div class="gtegels" id="gTegels">laden...</div>
+    <div class="sub">Laatste 14 dagen (uren per dag)</div>
+    <div class="gbalken" id="gBalken"></div>
+    <div class="gdagen" id="gDagen"></div>
+    <details class="gmeer">
+      <summary>Per maand, per bron en laatste keren</summary>
+      <div class="sub">Per maand</div><table class="gtabel" id="gMaanden"></table>
+      <div class="sub">Per bron (dit jaar)</div><table class="gtabel" id="gBronnen"></table>
+      <div class="sub">Laatste keren</div><table class="gtabel" id="gLaatste"></table>
+      <div class="sub" id="gTotaal"></div>
+    </details>
+  </div>
 
   <div class="group">
     <h2>Power &amp; Mute</h2>
@@ -413,8 +442,44 @@ function log(line) {
   el.textContent = line + '\n' + el.textContent;
 }
 
+function uu(u) {   // uren -> "2 u 05" / "35 min"
+  const m = Math.round(u * 60);
+  return m < 60 ? m + ' min' : Math.floor(m / 60) + ' u ' + String(m % 60).padStart(2, '0');
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+const MAANDEN = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
+async function refreshGebruik() {
+  try {
+    const g = await (await fetch('/api/gebruik')).json();
+    const P = g.perioden, namen = {vandaag: 'Vandaag', week: 'Deze week', maand: 'Deze maand', jaar: 'Dit jaar'};
+    document.getElementById('gTegels').innerHTML = Object.keys(namen).map(k =>
+      `<div class="gtegel"><div class="stat-label">${namen[k]}</div>` +
+      `<div class="stat-value">${uu(P[k].uren)}</div><div class="gsub">${P[k].keer}× aan</div></div>`).join('');
+    const max = Math.max(1, ...g.dagen.map(d => d.uren));
+    document.getElementById('gBalken').innerHTML = g.dagen.map(d =>
+      `<div class="gbalk${d.uren ? '' : ' leeg'}" style="height:${Math.max(2, d.uren / max * 100)}%" ` +
+      `title="${d.dag}: ${uu(d.uren)}, ${d.keer}×"></div>`).join('');
+    document.getElementById('gDagen').innerHTML = g.dagen.map(d =>
+      `<span>${['zo','ma','di','wo','do','vr','za'][new Date(d.dag).getDay()]}</span>`).join('');
+    document.getElementById('gMaanden').innerHTML = g.maanden.slice().reverse().map(m =>
+      `<tr><td>${MAANDEN[+m.maand.slice(5) - 1]} ${m.maand.slice(0, 4)}</td><td class="r">${m.keer}×</td><td class="r">${uu(m.uren)}</td></tr>`).join('');
+    const br = Object.entries(g.bronnen_jaar);
+    document.getElementById('gBronnen').innerHTML = br.length ? br.map(([b, u]) =>
+      `<tr><td>${esc(b)}</td><td class="r">${uu(u)}</td></tr>`).join('') : '<tr><td class="r" style="text-align:left">nog geen gegevens</td></tr>';
+    document.getElementById('gLaatste').innerHTML = g.laatste.map(s =>
+      `<tr><td>${s.start.slice(8, 10)}-${s.start.slice(5, 7)} ${s.start.slice(11, 16)}</td>` +
+      `<td>${s.loopt ? 'nu aan' : 'tot ' + s.eind.slice(11, 16)}</td><td class="r">${uu(s.minuten / 60)}</td>` +
+      `<td class="r">${esc(s.bron || '')}</td></tr>`).join('');
+    const T = g.totaal;
+    document.getElementById('gTotaal').textContent = T.sinds ?
+      `Sinds ${T.sinds.slice(8, 10)}-${T.sinds.slice(5, 7)}-${T.sinds.slice(0, 4)}: ${T.keer}× aan, ${uu(T.uren)} in totaal, gemiddeld ${g.gem_sessie_min} min per keer.` : '';
+  } catch (e) { document.getElementById('gTegels').textContent = 'Gebruik niet beschikbaar'; }
+}
+
 refreshStatus();
 setInterval(refreshStatus, 15000);
+refreshGebruik();
+setInterval(refreshGebruik, 60000);
 </script>
 </body>
 </html>

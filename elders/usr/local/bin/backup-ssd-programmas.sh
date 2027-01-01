@@ -57,7 +57,8 @@ for db in /home/pi/ftp/nilm.db \
           /home/pi/ftp/power_database.db \
           /home/pi/ftp/IONIQ5.db \
           /home/pi/ftp/Mustang.db \
-          /home/pi/ftp/AH.db; do
+          /home/pi/ftp/AH.db \
+          /home/pi/Denon_Control/denon_gebruik.db; do
     [ -f "$db" ] || continue
     naam=$(basename "$db")
     if sqlite3 "$db" ".backup '$SNAPDIR/$naam'"; then
@@ -140,7 +141,7 @@ rsync -a --delete \
 # 3. Programma's en configuratie (code-repo's incl. .git, dus met historie)
 mkdir -p "$DOEL/programmas"
 for map in Pi-energy energy_controller hyundai_kia_connect_monitor scripts immich \
-           immich-takeout; do
+           immich-takeout Denon_Control; do
     rsync -a --delete \
         --exclude '__pycache__/' \
         --exclude '.cache/' \
